@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Bike, Check, CheckCircle2, CircleHelp, Clock3, Copy, History, MessageCircle, Mic, Package, Plus, Send, ShoppingBag, Sparkles, Wrench, X } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
+import { parseVoiceCommand } from '@/lib/voiceParser'
 
 type LineItem = { name: string; detail: string; price: number; status?: 'approval' | 'confirm'; stock?: boolean; ordered?: boolean }
 type Job = { plate: string; model: string; customer: string; initials: string; status: 'Pending Approval' | 'Draft' | 'Approved'; items: LineItem[]; km: string; color: string; visit: string; paid?: boolean }
@@ -18,6 +19,17 @@ const seedJobs: Job[] = [
 const total = (job: Job) => job.items.reduce((sum, item) => sum + item.price, 0)
 const money = (n: number) => `₹${n.toLocaleString('en-IN')}`
 const paymentLink = (job: Job, amount: number) => 'upi://pay?pa=balajiworks@upi&pn=Balaji%20Two-Wheeler%20Works&am=' + amount.toFixed(2) + '&cu=INR&tn=' + encodeURIComponent('Service ' + job.plate)
+
+function matchItemByHint(itemName: string, hint: string): boolean {
+  const nameLower = itemName.toLowerCase()
+  const hintLower = hint.toLowerCase()
+  if (nameLower.includes(hintLower) || hintLower.includes(nameLower)) return true
+  if (hintLower === 'labour' || hintLower.includes('service')) {
+    return nameLower.includes('labour') || nameLower.includes('labor') || nameLower.includes('service')
+  }
+  const tokens = hintLower.split(/\s+/).filter((t) => t.length >= 3)
+  return tokens.some((token) => nameLower.includes(token))
+}
 
 function Plate({ value }: { value: string }) { return <span className="plate"><b>IND</b><strong>{value}</strong></span> }
 function StatusPill({ status }: { status: Job['status'] }) { return <span className={`status status-${status.toLowerCase().replaceAll(' ', '-')}`}><i />{status}</span> }
@@ -39,24 +51,260 @@ export default function Page() {
   const [memoryFilter, setMemoryFilter] = useState<MemoryFilter>('All Records')
   const [openRecord, setOpenRecord] = useState<string | null>(null)
   const [activity, setActivity] = useState<LogEntry[]>(initialLog)
-  const job = jobs[Math.min(selected, jobs.length - 1)]
+  const partsBayIndex = jobs.length
+  const activeJobIndex = Math.min(selected, Math.max(0, jobs.length - 1))
+  const job = jobs[activeJobIndex]
   const bill = job ? total(job) : 0
-  const updateJob = (fn: (j: Job) => Job) => setJobs(prev => prev.map((j, i) => i === (selected >= prev.length ? 0 : selected) ? fn(j) : j))
+  const updateJobAt = (index: number, fn: (j: Job) => Job) =>
+    setJobs((prev) => prev.map((j, i) => (i === index ? fn(j) : j)))
+  const updateJob = (fn: (j: Job) => Job) => updateJobAt(activeJobIndex, fn)
+  const findJobIndexByPlate = (plateQuery?: string): number => {
+    if (!plateQuery) return activeJobIndex
+    const clean = plateQuery.replace(/\s+/g, '').toLowerCase()
+    const idx = jobs.findIndex((j) =>
+      j.plate.replace(/\s+/g, '').toLowerCase().includes(clean),
+    )
+    return idx >= 0 ? idx : activeJobIndex
+  }
   const addActivity = (title: string, text: string) => setActivity(prev => [{ time: new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }), title, text }, ...prev])
   const feedback = (message: string) => { setToast(message); window.setTimeout(() => setToast(''), 2800) }
   const outOfStock = useMemo(() => { const map = new Map<string, { qty: number; plates: string[] }>(); jobs.forEach(j => j.items.filter(i => i.stock).forEach(i => { const current = map.get(i.name) || { qty: 0, plates: [] }; current.qty++; current.plates.push(j.plate); map.set(i.name, current) })); return map }, [jobs])
   const missingParts = jobs.flatMap(j => j.items.filter(i => i.stock).map(i => `${i.name} — ${j.plate}`))
   useEffect(() => { const updateMotion = (angle: number) => { document.documentElement.style.setProperty('--motion', `${angle}deg`); document.documentElement.style.setProperty('--counter-motion', `${-angle}deg`) }; const move = (event: MouseEvent) => updateMotion(event.clientX * 0.08 + window.scrollY * 0.5); const scroll = () => updateMotion(window.scrollY * 0.5); window.addEventListener('mousemove', move, { passive: true }); window.addEventListener('scroll', scroll, { passive: true }); return () => { window.removeEventListener('mousemove', move); window.removeEventListener('scroll', scroll) } }, [])
   useEffect(() => { if (!paymentOpen) return; const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setPaymentOpen(false) }; document.addEventListener('keydown', onKeyDown); return () => document.removeEventListener('keydown', onKeyDown) }, [paymentOpen])
+
   const runCommand = (command: string) => {
-    const lower = command.toLowerCase()
-    if (lower.includes('create pulsar')) { const exists = jobs.some(j => j.plate === 'TS 09 8877'); if (!exists) { setJobs(prev => [{ ...seedJobs[0], plate: 'TS 09 8877', customer: 'New customer', initials: 'NC', status: 'Draft', items: [{ name: 'General service', detail: 'Created by voice command', price: 450 }] }, ...prev]); setSelected(0); addActivity('New job card created', 'Bajaj Pulsar 150 · TS 09 8877') } feedback('New Pulsar job card created') }
-    else if (lower.includes('recall')) { setSelected(0); setView('floor'); setMemory(true); addActivity('Garage memory recalled', 'Last oil change · TS 09 4421'); feedback('Showing Ramesh’s garage history') }
-    else if (lower.includes('350') || lower.includes('450')) { updateJob(j => ({ ...j, items: j.items.map(i => i.name.toLowerCase().includes('labour') ? { ...i, price: 450 } : i) })); addActivity('Price correction', `Labour updated to ₹450 · ${job.plate}`); feedback('Labour amount updated to ₹450') }
-    else if (lower.includes('clutch')) { updateJob(j => ({ ...j, items: [...j.items, { name: 'Clutch plate', detail: 'Added mid-repair · Needs approval', price: 850, status: 'approval', stock: true }] })); addActivity('Part added', `Clutch plate ₹850 · ${job.plate}`); feedback('Clutch plate added · approval needed') }
-    else if (lower.includes('noisy')) { updateJob(j => ({ ...j, items: [...j.items, { name: 'Noisy input test', detail: 'Voice price unclear · tap to confirm', price: 50, status: 'confirm' }] })); addActivity('Uncertain item flagged', `Noisy input · ${job.plate}`); feedback('Unclear item flagged for price confirmation') }
-    else if (lower.trim()) { setDictation(''); addActivity('Voice command recorded', command); feedback(`Heard: “${command}” · command saved to voice log`) }
+    const trimmed = command.trim()
+    if (!trimmed) return
+    setDictation('')
+
+    const parsed = parseVoiceCommand(trimmed, job?.plate)
+
+    switch (parsed.intent) {
+      case 'CREATE_JOB_CARD': {
+        const normalizedTarget = parsed.plate.replace(/\s+/g, '').toLowerCase()
+        const existingIdx = jobs.findIndex(
+          (j) => j.plate.replace(/\s+/g, '').toLowerCase() === normalizedTarget,
+        )
+        if (existingIdx >= 0) {
+          setSelected(existingIdx)
+          setView('floor')
+          addActivity('Switched to bay', `${jobs[existingIdx].model} · ${jobs[existingIdx].plate}`)
+          feedback(`Focused existing card for ${jobs[existingIdx].plate}`)
+          return
+        }
+        const newItems: LineItem[] = parsed.items.map((item) => ({
+          name: item.name,
+          detail: item.detail,
+          price: item.price,
+          status: item.needsApproval ? 'approval' : undefined,
+          stock: item.stock || undefined,
+        }))
+        const newJob: Job = {
+          plate: parsed.plate,
+          model: parsed.vehicleModel,
+          customer: 'Walk-in Customer',
+          initials: 'WC',
+          status: newItems.some((i) => i.status === 'approval') ? 'Pending Approval' : 'Draft',
+          km: 'Just arrived',
+          color: parsed.color,
+          visit: 'Today',
+          items: newItems,
+        }
+        setJobs((prev) => [newJob, ...prev])
+        setSelected(0)
+        setView('floor')
+        addActivity('New job card created', parsed.summary)
+        feedback(parsed.spokenReply)
+        return
+      }
+
+      case 'RECALL_HISTORY': {
+        const targetIdx = findJobIndexByPlate(parsed.plateQuery)
+        setSelected(targetIdx)
+        setView('floor')
+        setMemory(true)
+        addActivity('Garage memory recalled', parsed.summary)
+        feedback(parsed.spokenReply)
+        return
+      }
+
+      case 'UPDATE_PRICE': {
+        const targetIdx = findJobIndexByPlate(parsed.plate)
+        const targetJob = jobs[targetIdx]
+        if (!targetJob) return
+
+        let itemIdx = -1
+        if (parsed.oldPrice !== undefined) {
+          itemIdx = targetJob.items.findIndex(
+            (i) =>
+              i.price === parsed.oldPrice &&
+              (!parsed.targetHint || matchItemByHint(i.name, parsed.targetHint)),
+          )
+          if (itemIdx < 0) {
+            itemIdx = targetJob.items.findIndex((i) => i.price === parsed.oldPrice)
+          }
+        }
+        if (itemIdx < 0 && parsed.targetHint) {
+          itemIdx = targetJob.items.findIndex((i) => matchItemByHint(i.name, parsed.targetHint!))
+        }
+        if (itemIdx < 0) {
+          itemIdx = targetJob.items.findIndex((i) => matchItemByHint(i.name, 'labour'))
+        }
+        if (itemIdx < 0 && targetJob.items.length > 0) {
+          itemIdx = 0
+        }
+
+        if (itemIdx >= 0) {
+          updateJobAt(targetIdx, (j) => ({
+            ...j,
+            items: j.items.map((item, i) =>
+              i === itemIdx
+                ? {
+                    ...item,
+                    price: parsed.newPrice,
+                    status: item.status === 'confirm' ? undefined : item.status,
+                  }
+                : item,
+            ),
+          }))
+          setSelected(targetIdx)
+          addActivity('Price correction', `${targetJob.items[itemIdx].name} → ${money(parsed.newPrice)} · ${targetJob.plate}`)
+          feedback(parsed.spokenReply)
+        }
+        return
+      }
+
+      case 'REMOVE_ITEM': {
+        const targetIdx = findJobIndexByPlate(parsed.plate)
+        const targetJob = jobs[targetIdx]
+        if (!targetJob) return
+        const itemIdx = targetJob.items.findIndex((i) => matchItemByHint(i.name, parsed.targetName))
+        if (itemIdx >= 0) {
+          const removed = targetJob.items[itemIdx]
+          updateJobAt(targetIdx, (j) => ({
+            ...j,
+            items: j.items.filter((_, i) => i !== itemIdx),
+          }))
+          setSelected(targetIdx)
+          addActivity('Estimate item removed', `${removed.name} · ${targetJob.plate}`)
+          feedback(parsed.spokenReply)
+        } else {
+          feedback(`"${parsed.targetName}" not found on ${targetJob.plate}`)
+        }
+        return
+      }
+
+      case 'ADD_ITEM': {
+        const targetIdx = findJobIndexByPlate(parsed.plate)
+        const targetJob = jobs[targetIdx]
+        if (!targetJob) return
+        const newItems: LineItem[] = parsed.items.map((item) => ({
+          name: item.name,
+          detail: item.detail,
+          price: item.price,
+          status: item.needsApproval ? 'approval' : undefined,
+          stock: item.stock || undefined,
+        }))
+        updateJobAt(targetIdx, (j) => ({
+          ...j,
+          status:
+            j.status === 'Draft' && newItems.some((i) => i.status === 'approval')
+              ? 'Pending Approval'
+              : j.status,
+          items: [...j.items, ...newItems],
+        }))
+        setSelected(targetIdx)
+        addActivity('Part / service added', `${parsed.summary} · ${targetJob.plate}`)
+        feedback(parsed.spokenReply)
+        return
+      }
+
+      case 'ORDER_PARTS': {
+        const targetIdx = findJobIndexByPlate(parsed.plate)
+        const targetJob = jobs[targetIdx]
+        if (!targetJob) return
+        updateJobAt(targetIdx, (j) => {
+          const updated = [...j.items]
+          for (const part of parsed.parts) {
+            const existingIdx = updated.findIndex((i) => matchItemByHint(i.name, part.name))
+            if (existingIdx >= 0) {
+              updated[existingIdx] = {
+                ...updated[existingIdx],
+                stock: true,
+                ordered: false,
+              }
+            } else {
+              updated.push({
+                name: part.name,
+                detail: part.detail,
+                price: part.price,
+                stock: true,
+                status: part.needsApproval ? 'approval' : undefined,
+              })
+            }
+          }
+          return { ...j, items: updated }
+        })
+        addActivity('Parts added to runner', `${parsed.summary} · ${targetJob.plate}`)
+        feedback(parsed.spokenReply)
+        return
+      }
+
+      case 'WORKFLOW_ACTION': {
+        const targetIdx = findJobIndexByPlate(parsed.plate)
+        const targetJob = jobs[targetIdx]
+        if (!targetJob) return
+        const targetBill = total(targetJob)
+        setSelected(targetIdx)
+        if (parsed.action === 'SEND_ESTIMATE') {
+          updateJobAt(targetIdx, (j) => ({
+            ...j,
+            status: j.status === 'Draft' ? 'Pending Approval' : j.status,
+          }))
+          addActivity('Estimate sent', `WhatsApp estimate · ${targetJob.customer} · ${targetJob.plate}`)
+        } else if (parsed.action === 'APPROVE_ESTIMATE') {
+          updateJobAt(targetIdx, (j) => ({
+            ...j,
+            status: 'Approved',
+            items: j.items.map((item) =>
+              item.status === 'approval'
+                ? { ...item, status: undefined, detail: 'Approved by customer' }
+                : item,
+            ),
+          }))
+          addActivity('Estimate approved', `${money(targetBill)} · ${targetJob.plate}`)
+        } else {
+          updateJobAt(targetIdx, (j) => ({
+            ...j,
+            status: 'Approved',
+            paid: true,
+          }))
+          addActivity('Bill marked paid', `${money(targetBill)} · ${targetJob.plate}`)
+        }
+        feedback(parsed.spokenReply)
+        return
+      }
+
+      case 'UNCERTAIN_INPUT': {
+        updateJob((j) => ({
+          ...j,
+          items: [
+            ...j.items,
+            {
+              name: parsed.suggestedName,
+              detail: parsed.clarificationPrompt,
+              price: parsed.suggestedPrice,
+              status: 'confirm',
+            },
+          ],
+        }))
+        addActivity('Uncertain input flagged', `${parsed.summary} · ${job.plate}`)
+        feedback(parsed.spokenReply)
+      }
+    }
   }
+
   const approve = () => { updateJob(j => ({ ...j, status: 'Approved', items: j.items.map(item => item.status === 'approval' ? { ...item, status: undefined, detail: 'Approved by customer' } : item) })); addActivity('Estimate approved', `${money(bill)} · ${job.plate}`); feedback('Estimate approved · final bill is ready') }
   const confirmPrice = (index: number) => { const item = job.items[index]; updateJob(j => ({ ...j, items: j.items.map((line, i) => i === index ? { ...line, status: undefined, detail: 'Price confirmed by mechanic' } : line) })); addActivity('Price confirmed', `${item?.name} · ${job.plate}`); feedback('Price confirmed') }
   const removeItem = (index: number) => { const item = job.items[index]; updateJob(j => ({ ...j, items: j.items.filter((_, i) => i !== index) })); addActivity('Estimate item removed', `${item?.name} · ${job.plate}`); feedback('Item removed from estimate') }
@@ -82,7 +330,7 @@ export default function Page() {
         <section className="hero-intro"><div className="hero-kicker"><Sparkles size={13}/> THEME · VOICE-FIRST GARAGE FOR INDIA <Wrench size={13}/></div><h1>Hands-free garage, <em>built for India.</em></h1><p>India Runs on Voice: A voice-first workshop console made for local roadside mechanics.<br/>Built hands-free with Wispr Flow. Speak in Hinglish, Telugu, or Hindi.</p><div className="live-summary"><span><i className="summary-open"/> {jobs.filter(j => !j.paid).length.toString().padStart(2, '0')} OPEN BAYS</span><b>·</b><span><i className="summary-pending"/> {jobs.reduce((count, j) => count + j.items.filter(item => item.status === 'approval' || item.status === 'confirm').length + (j.status === 'Pending Approval' ? 1 : 0), 0).toString().padStart(2, '0')} PENDING</span><b>·</b><span><strong>{money(jobs.filter(j => !j.paid).reduce((sum, j) => sum + total(j), 0))}</strong> EST.</span></div></section>
         <section className="bay-stage" aria-label="Workshop bays">
           <WheelMark className="side-wheel"/><div className="sparkle-doodle"><Sparkles size={23}/><span><Sparkles size={15}/></span></div><div className="tap-doodle"><span>Tap &amp; Speak</span><b>↗</b><i>↘</i></div><Gear className="side-gear"/><WrenchArt/>
-          <div className={`bay-accordion ${selected === 3 ? 'parts-expanded' : ''}`}>
+          <div className={`bay-accordion ${selected === partsBayIndex ? 'parts-expanded' : ''}`}>
             {jobs.map((j, i) => <div key={j.plate} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(i) } }} className={`bay-card ${selected === i ? 'expanded' : 'collapsed'} ${j.color}`} onClick={() => { setSelected(i) }} aria-expanded={selected === i}>
               <div className="bay-card-head"><span className="bay-number">0{i + 1}{selected === i && <small> · ACTIVE BAY</small>}</span><span className="bay-card-state">{selected === i ? <StatusPill status={j.status}/> : null}</span></div>
               {selected === i ? <div className="expanded-bay">
@@ -98,14 +346,14 @@ export default function Page() {
                 </div>
               </div> : <div className="collapsed-content"><div className="collapsed-name"><strong>{j.plate} · {j.model}</strong><span>{j.status} · {j.customer}</span></div><div className={`vehicle-sketch sketch-${j.color}`}><Bike size={68} strokeWidth={1.2}/><span>{j.items.length} items · {money(total(j))}</span></div></div>}
             </div>)}
-            <div role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(3) } }} className={`bay-card parts-bay ${selected === 3 ? 'expanded' : 'collapsed'}`} onClick={() => setSelected(3)} aria-expanded={selected === 3}><div className="bay-card-head"><span className="bay-number">04{selected === 3 && <small> · PARTS RUNNER</small>}</span>{selected !== 3 && <span className="parts-card-label">PARTS RUNNER<br/>{missingParts.length} Pending</span>}</div>{selected === 3 ? <div className="parts-bay-content"><div className="parts-inline-list">{Array.from(outOfStock, ([name, info]) => <div className="inline-part" key={name}><Package size={17}/><span><b>{name}</b><small>{info.plates.join(' · ')}</small></span><strong>× {info.qty}</strong></div>)}{outOfStock.size === 0 && <p>All parts ordered. Bays are ready to roll.</p>}</div><div className="inline-order"><b>WhatsApp shop order</b><p>Namaste bhai, please send these parts for Balaji Two-Wheeler Works:</p>{Array.from(outOfStock, ([name, info]) => <span key={name}>• {name} × {info.qty} · {info.plates.join(', ')}</span>)}<div><button onClick={e => { e.stopPropagation(); copyOrder() }}><Copy size={13}/> Copy Order</button><button onClick={e => { e.stopPropagation(); markAllOrdered() }}><Check size={13}/> Mark Ordered</button></div></div></div> : <div className="parts-bay-teaser"><Package size={56} strokeWidth={1.1}/><span>Running to<br/>Secunderabad market</span></div>}</div>
+            <div role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(partsBayIndex) } }} className={`bay-card parts-bay ${selected === partsBayIndex ? 'expanded' : 'collapsed'}`} onClick={() => setSelected(partsBayIndex)} aria-expanded={selected === partsBayIndex}><div className="bay-card-head"><span className="bay-number">0{partsBayIndex + 1}{selected === partsBayIndex && <small> · PARTS RUNNER</small>}</span>{selected !== partsBayIndex && <span className="parts-card-label">PARTS RUNNER<br/>{missingParts.length} Pending</span>}</div>{selected === partsBayIndex ? <div className="parts-bay-content"><div className="parts-inline-list">{Array.from(outOfStock, ([name, info]) => <div className="inline-part" key={name}><Package size={17}/><span><b>{name}</b><small>{info.plates.join(' · ')}</small></span><strong>× {info.qty}</strong></div>)}{outOfStock.size === 0 && <p>All parts ordered. Bays are ready to roll.</p>}</div><div className="inline-order"><b>WhatsApp shop order</b><p>Namaste bhai, please send these parts for Balaji Two-Wheeler Works:</p>{Array.from(outOfStock, ([name, info]) => <span key={name}>• {name} × {info.qty} · {info.plates.join(', ')}</span>)}<div><button onClick={e => { e.stopPropagation(); copyOrder() }}><Copy size={13}/> Copy Order</button><button onClick={e => { e.stopPropagation(); markAllOrdered() }}><Check size={13}/> Mark Ordered</button></div></div></div> : <div className="parts-bay-teaser"><Package size={56} strokeWidth={1.1}/><span>Running to<br/>Secunderabad market</span></div>}</div>
           </div>
         </section>
       </>}
       {view === 'parts' && <section className="secondary-screen"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15}/> Back to Workshop</button><div className="secondary-heading"><span>PARTS RUNNER / SHOP INVENTORY</span><h2>Keep the bays moving.</h2><p>One tidy shop order for every open job.</p></div><div className="parts-view-grid"><div className="parts-sheet"><h3>Consolidated pick list <span>{outOfStock.size} PART TYPES · {missingParts.length} ITEMS</span></h3>{Array.from(outOfStock, ([name, info]) => <div className="parts-view-row" key={name}><Package size={18}/><div><b>{name}</b><small>Needed for {info.plates.join(' · ')}</small></div><strong>× {info.qty}</strong><i>OUT OF STOCK</i></div>)}{outOfStock.size === 0 && <p>All parts are accounted for.</p>}<button className="ordered-button" onClick={markAllOrdered}><Check size={15}/> Mark all ordered</button></div><div className="parts-sheet order-sheet"><h3>WhatsApp shop order <MessageCircle size={18}/></h3><p>Namaste bhai, please send these parts for <b>Balaji Two-Wheeler Works</b>:</p>{Array.from(outOfStock, ([name, info]) => <div key={name}>• {name} × {info.qty}<small>{info.plates.join(', ')}</small></div>)}<p>Let me know availability &amp; best price. Thanks!</p><button className="ordered-button" onClick={copyOrder}><Copy size={14}/> Copy Order</button></div></div></section>}
       {view === 'log' && <section className="secondary-screen"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15}/> Back to Workshop</button><div className="secondary-heading"><span>VOICE LOG / THIS SHIFT</span><h2>Every word, accounted for.</h2><p>A live trail of the commands moving your workshop.</p></div><div className="voice-log">{activity.map((entry, i) => <div className="log-row" key={`${entry.time}-${i}`}><span>{String(i + 1).padStart(2, '0')}</span><time>{entry.time}</time><div><b>{entry.title}</b><small>{entry.text}</small></div><CheckCircle2 size={16}/></div>)}</div></section>}
       {view === 'memory' && <section className="secondary-screen memory-screen"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15}/> Back to Workshop</button><div className="secondary-heading"><span>GARAGE MEMORY / RECORDS VAULT</span><h2>Every visit, kept in view.</h2><p>A live record of every vehicle, repair, approval and payment.</p></div><div className="vault-summary"><span><b>{jobs.length}</b> VEHICLES</span><span><b>{jobs.filter(record => !record.paid).length}</b> OPEN BAYS</span><span><b>{money(jobs.reduce((sum, record) => sum + total(record), 0))}</b> RECORDED TOTAL</span></div><label className="vault-search"><History size={18}/><input value={memoryQuery} onChange={e => setMemoryQuery(e.target.value)} placeholder="Search 4-digit plate, vehicle model, or customer name" aria-label="Search garage memory"/><span>LIVE SEARCH</span></label><div className="memory-filters">{(['All Records', 'Active Bays', 'Paid Bills', 'Past Service History'] as MemoryFilter[]).map(filter => <button key={filter} className={memoryFilter === filter ? 'selected' : ''} onClick={() => setMemoryFilter(filter)}>{filter}{filter === 'All Records' && <b>{jobs.length}</b>}</button>)}</div><div className="memory-records">{filteredRecords.map(record => { const recordIndex = jobs.findIndex(candidate => candidate.plate === record.plate); const history = serviceHistory[record.plate] ?? { lastOil: record.visit, visits: [`${record.visit} · Service visit recorded`] }; const isOpen = openRecord === record.plate; return <article className="memory-record" key={record.plate}><div className="memory-record-head"><Plate value={record.plate}/><div><h3>{record.model}</h3><p>{record.customer} · Last visit {record.visit}</p></div><span className={`record-badge ${record.paid ? 'record-paid' : ''}`}>{record.paid ? 'PAID' : record.status.toUpperCase()}</span></div><div className="record-facts"><span><small>LAST OIL CHANGE</small><b>{history.lastOil}</b></span><span><small>VISITS IN RECORD</small><b>{history.visits.length}</b></span><span><small>ITEMIZED TOTAL</small><b>{money(total(record))}</b></span></div><div className="record-job"><div><b>Current job card</b><span>{record.items.map(item => `${item.name} ${money(item.price)}${item.ordered ? ' · Ordered' : item.stock ? ' · To order' : ''}`).join(' · ')}</span></div><strong>{money(total(record))}</strong></div>{isOpen && <div className="record-history"><b>Service history &amp; activity</b>{history.visits.map(visit => <div key={visit}><Clock3 size={14}/>{visit}</div>)}{activity.filter(entry => entry.text.includes(record.plate)).slice(0, 4).map((entry, index) => <div key={`${entry.time}-${index}`}><Clock3 size={14}/><time>{entry.time}</time>{entry.title} · {entry.text}</div>)}<div><CheckCircle2 size={14}/>{record.status} job · {record.items.length} line items · {money(total(record))}</div>{record.paid && <div><CheckCircle2 size={14}/>Bill paid · {record.visit}</div>}</div>}<div className="record-actions"><button onClick={() => setOpenRecord(isOpen ? null : record.plate)}>{isOpen ? 'Hide full record' : 'View full history'} <ArrowRight size={13}/></button>{!record.paid && <button onClick={() => { setSelected(recordIndex); setView('floor') }}>Open active bay <ArrowRight size={13}/></button>}</div></article>})}{filteredRecords.length === 0 && <div className="empty-records"><History size={22}/><b>No matching garage records</b><span>Try a plate number, model, or customer name.</span></div>}</div></section>}
-      <footer className="voice-dock"><div className="mic-side"><button className={`mic-button ${listening ? 'listening' : ''}`} onClick={() => { setListening(!listening); feedback(listening ? 'Listening stopped' : 'Listening locally · Speak your command') }}><Mic size={17}/>{listening ? 'Listening…' : 'Tap to Speak'}</button><div className="waveform" aria-hidden="true">{[9,17,26,13,22,9,16,25,12,19].map((height, i) => <i key={i} style={{ height }} />)}</div></div><div className="dictation-box"><input aria-label="Voice command" value={dictation} onChange={e => setDictation(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) runCommand(dictation) }} placeholder="Speak via Wispr Flow or tap mic…"/><small>“add clutch plate ₹850”, “TS 09 4421 approved”, “check garage memory”</small><button aria-label="Send voice command" onClick={() => runCommand(dictation)}><Send size={16}/></button></div><div className="quick-tests"><button onClick={() => runCommand('+ Create Pulsar Card')}><Plus size={12}/> Create Pulsar Card</button><button onClick={() => runCommand('Recall 4421 History')}><Clock3 size={12}/> Recall 4421 History</button><button onClick={() => runCommand('Fix: 350→450')}><Wrench size={12}/> Fix: 350→450</button><button onClick={() => runCommand('+ Clutch Plate ₹850')}><Plus size={12}/> Clutch Plate ₹850</button><button onClick={() => runCommand('Noisy Input Test')}><CircleHelp size={12}/> Noisy Input Test</button></div><div className="dock-status"><Mic size={13}/><span>Mic active · Secunderabad<br/>Local Engine</span></div></footer>
+      <footer className="voice-dock"><div className="mic-side"><button className={`mic-button ${listening ? 'listening' : ''}`} onClick={() => { setListening(!listening); feedback(listening ? 'Listening stopped' : 'Listening locally · Speak your command') }}><Mic size={17}/>{listening ? 'Listening…' : 'Tap to Speak'}</button><div className="waveform" aria-hidden="true">{[9,17,26,13,22,9,16,25,12,19].map((height, i) => <i key={i} style={{ height }} />)}</div></div><div className="dictation-box"><input aria-label="Voice command" value={dictation} onChange={e => setDictation(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) runCommand(dictation) }} placeholder="Speak via Wispr Flow or tap mic…"/><small>“add clutch plate ₹850”, “TS 09 4421 approved”, “check garage memory”</small><button aria-label="Send voice command" onClick={() => runCommand(dictation)}><Send size={16}/></button></div><div className="quick-tests"><button onClick={() => runCommand('TS09 8877 Pulsar 150, front brake pad khatam, engine oil, labour 300')}><Plus size={12}/> Create Pulsar Card</button><button onClick={() => runCommand('4421 pichli baar oil kab badla tha')}><Clock3 size={12}/> Recall 4421 History</button><button onClick={() => runCommand('350 nahi labour 450 karo')}><Wrench size={12}/> Fix: 350→450</button><button onClick={() => runCommand('clutch plate jal gaya 850 add karo')}><Plus size={12}/> Clutch Plate ₹850</button><button onClick={() => runCommand('uhh... khrr... brake maybe 50 rupees?')}><CircleHelp size={12}/> Noisy Input Test</button></div><div className="dock-status"><Mic size={13}/><span>Mic active · Secunderabad<br/>Local Engine</span></div></footer>
       {toast && <div role="status" className="toast"><CheckCircle2 size={16}/>{toast}</div>}
     </div>
     {paymentOpen && job && <div className="payment-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setPaymentOpen(false) }}><section className="payment-dialog" role="dialog" aria-modal="true" aria-labelledby="payment-view-title" tabIndex={-1}><button className="back-workshop payment-back" autoFocus onClick={() => setPaymentOpen(false)}><ArrowRight size={15}/> Back to Workshop</button><div className="payment-dialog-heading"><span>CUSTOMER WHATSAPP / UPI PAY VIEW</span><h2 id="payment-view-title">{job.status === 'Approved' ? 'Final itemized bill' : 'Customer estimate'}</h2><p>{job.customer} · {job.model} · {job.plate}</p></div><div className="payment-detail-card"><div className="payment-shop">Balaji Two-Wheeler Works <small>Secunderabad · Customer copy</small></div>{job.status === 'Approved' ? <><div className="payment-bill-title"><CheckCircle2 size={17}/> FINAL ITEMIZED BILL</div><div className="payment-line-items">{job.items.map((item, index) => <div key={`${item.name}-${index}`}><span>{item.name}<small>{item.detail}</small></span><b>{money(item.price)}</b></div>)}</div><div className="payment-total"><b>Total due</b><strong>{money(bill)}</strong></div><QrCode value={paymentLink(job, bill)} size={180}/><div className="payment-upi">SCAN TO PAY WITH ANY UPI APP · balajiworks@upi</div><button className={`paid-button payment-paid ${job.paid ? 'paid' : ''}`} onClick={() => { if (!job.paid) { updateJob(current => ({ ...current, paid: true })); addActivity('Bill marked paid', `${money(bill)} · ${job.plate}`); feedback('Payment marked as received') } }}>{job.paid ? <><CheckCircle2 size={15}/> PAID · THANK YOU</> : <>Mark Paid <ArrowRight size={14}/></>}</button></> : <><div className="estimate-bubble payment-estimate"><b>WhatsApp estimate · {money(bill)}</b>{job.items.map((item, index) => <span key={`${item.name}-${index}`}>{item.name} · {money(item.price)}{item.status === 'approval' ? ' · pending approval' : ''}</span>)}</div><div className="payment-total"><b>Estimated total</b><strong>{money(bill)}</strong></div><button className="approve-estimate payment-approve" onClick={approve}><Check size={15}/> Approve estimate <ArrowRight size={15}/></button><small className="whatsapp-sync">Customer Live Sync via WhatsApp</small></>}</div><p className="payment-hint">Demo UPI handle: balajiworks@upi · replace with your verified handle for live payments. Press Esc or click outside to return to the active bay.</p></section></div>}

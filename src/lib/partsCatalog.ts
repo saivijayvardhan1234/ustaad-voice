@@ -1,0 +1,681 @@
+export type PartCategory = 'part' | 'labour'
+
+export interface CatalogPart {
+  id: string
+  name: string
+  defaultPrice: number
+  category: PartCategory
+  detail: string
+  aliases: string[]
+  commonStockOrder?: boolean
+}
+
+export interface MatchedCatalogPart {
+  part: CatalogPart
+  matchedAlias: string
+  price: number
+  hasExplicitPrice: boolean
+  index: number
+}
+
+export interface DetectedVehicle {
+  model: string
+  color: 'orange' | 'blue' | 'green'
+}
+
+export const PARTS_CATALOG: CatalogPart[] = [
+  {
+    id: 'engine-oil',
+    name: 'Engine Oil',
+    defaultPrice: 450,
+    category: 'part',
+    detail: '1 L · 10W-30 / 20W-50',
+    aliases: [
+      'engine oil',
+      'oil marchali',
+      'oil change',
+      'engine tel',
+      '20w50',
+      '20w-50',
+      '10w30',
+      '10w-30',
+      '10w40',
+      '10w-40',
+      'mobil',
+      'ayil',
+      'oil',
+      'tel',
+    ],
+  },
+  {
+    id: 'front-brake-pad',
+    name: 'Front Brake Pad',
+    defaultPrice: 320,
+    category: 'part',
+    detail: 'Disc pad · 1 set',
+    aliases: [
+      'front brake pad',
+      'front disc pad',
+      'samne ka brake',
+      'brake pad',
+      'brayk pad',
+      'front brake',
+      'disc pad',
+    ],
+  },
+  {
+    id: 'rear-brake-shoe',
+    name: 'Rear Brake Shoe',
+    defaultPrice: 280,
+    category: 'part',
+    detail: 'Drum shoe · 1 set',
+    aliases: [
+      'rear brake shoe',
+      'piche ka brake',
+      'venaka brake',
+      'brake lining',
+      'brake shoe',
+      'rear brake',
+      'back brake',
+    ],
+  },
+  {
+    id: 'clutch-plate-kit',
+    name: 'Clutch Plate Kit',
+    defaultPrice: 850,
+    category: 'part',
+    detail: 'OEM friction kit · 1 set',
+    aliases: [
+      'clutch plate kit',
+      'clutch jal gaya',
+      'clutch plate',
+      'kalach plate',
+      'klach plate',
+      'clutch kit',
+      'clutch set',
+    ],
+    commonStockOrder: true,
+  },
+  {
+    id: 'clutch-cable',
+    name: 'Clutch Cable',
+    defaultPrice: 180,
+    category: 'part',
+    detail: 'Inner + outer wire · 1 pc',
+    aliases: [
+      'clutch cable',
+      'kalach wire',
+      'klach cable',
+      'clutch wire',
+      'clutch taar',
+    ],
+  },
+  {
+    id: 'accelerator-cable',
+    name: 'Accelerator Cable',
+    defaultPrice: 160,
+    category: 'part',
+    detail: 'Throttle wire · 1 pc',
+    aliases: [
+      'accelerator cable',
+      'accelerator wire',
+      'throttle cable',
+      'exilator wire',
+      'race cable',
+      'race wire',
+    ],
+  },
+  {
+    id: 'spark-plug',
+    name: 'Spark Plug',
+    defaultPrice: 150,
+    category: 'part',
+    detail: 'NGK / Bosch · 1 pc',
+    aliases: [
+      'spark plug',
+      'spak plug',
+      'ispack plug',
+      'ngk plug',
+      'plug',
+    ],
+  },
+  {
+    id: 'air-filter',
+    name: 'Air Filter',
+    defaultPrice: 220,
+    category: 'part',
+    detail: 'Paper / foam element · 1 pc',
+    aliases: ['air filter', 'hawa filter', 'air element', 'filter'],
+  },
+  {
+    id: 'chain-sprocket-kit',
+    name: 'Chain Sprocket Kit',
+    defaultPrice: 1150,
+    category: 'part',
+    detail: 'Chain + front & rear sprocket',
+    aliases: [
+      'chain sprocket kit',
+      'chain sprocket',
+      'chain pocket',
+      'garari set',
+      'chain set',
+      'chain kit',
+      'sprocket',
+    ],
+    commonStockOrder: true,
+  },
+  {
+    id: 'chain-lube-adjust',
+    name: 'Chain Lubrication & Adjustment',
+    defaultPrice: 100,
+    category: 'labour',
+    detail: 'Clean, slack adjust & spray',
+    aliases: [
+      'chain lubrication',
+      'chain adjustment',
+      'chain cleaning',
+      'chain setting',
+      'chain slack',
+      'chain tight',
+      'chain spray',
+      'chain lube',
+    ],
+  },
+  {
+    id: 'general-service-labour',
+    name: 'General Service Labour',
+    defaultPrice: 350,
+    category: 'labour',
+    detail: 'Inspection, tune-up & wash',
+    aliases: [
+      'general service labour',
+      'general service',
+      'service charge',
+      'mechanic charge',
+      'full service',
+      'servicing',
+      'majdoori',
+      'service',
+      'labour',
+      'labor',
+      'pani',
+    ],
+  },
+  {
+    id: 'battery-12v',
+    name: '12V Battery (4Ah/5Ah)',
+    defaultPrice: 1350,
+    category: 'part',
+    detail: 'MF sealed battery · warranty',
+    aliases: ['cell battery', 'battery', 'battry', 'betri', 'amaron', 'exide'],
+    commonStockOrder: true,
+  },
+  {
+    id: 'headlight-bulb',
+    name: 'Headlight Bulb',
+    defaultPrice: 240,
+    category: 'part',
+    detail: 'HS1 / LED · 12V 35/35W',
+    aliases: [
+      'headlight bulb',
+      'aage ka bulb',
+      'light bulb',
+      'head lamp',
+      'headlight',
+      'led bulb',
+      'bulb',
+    ],
+  },
+  {
+    id: 'side-indicator',
+    name: 'Side Indicator Assembly',
+    defaultPrice: 190,
+    category: 'part',
+    detail: 'Amber lens + bulb · 1 pc',
+    aliases: [
+      'side indicator',
+      'signal light',
+      'turn light',
+      'side light',
+      'indigator',
+      'indicator',
+      'blinker',
+    ],
+  },
+  {
+    id: 'electric-horn',
+    name: 'Electric Horn (12V)',
+    defaultPrice: 260,
+    category: 'part',
+    detail: 'Single / dual tone · 1 pc',
+    aliases: ['electric horn', 'peepni', 'haran', 'horn'],
+  },
+  {
+    id: 'carburetor-cleaning',
+    name: 'Carburetor Cleaning & Tuning',
+    defaultPrice: 250,
+    category: 'labour',
+    detail: 'Jet wash & air-fuel set',
+    aliases: [
+      'carburetor cleaning',
+      'carburetor',
+      'carborator',
+      'karburetor',
+      'jet cleaning',
+      'carb clean',
+    ],
+  },
+  {
+    id: 'puncture-repair',
+    name: 'Puncture Repair',
+    defaultPrice: 120,
+    category: 'labour',
+    detail: 'Mushroom plug / tube patch',
+    aliases: [
+      'tyre puncture',
+      'panchar lagana',
+      'puncture',
+      'panchar',
+      'puncher',
+      'flat tyre',
+    ],
+  },
+  {
+    id: 'engine-coolant',
+    name: 'Engine Coolant (1L)',
+    defaultPrice: 280,
+    category: 'part',
+    detail: 'Pre-mix radiator coolant',
+    aliases: [
+      'radiator coolant',
+      'coolant topup',
+      'green water',
+      'coolant',
+      'kulant',
+    ],
+  },
+  {
+    id: 'fork-oil-seal',
+    name: 'Front Fork Oil Seal Kit',
+    defaultPrice: 420,
+    category: 'part',
+    detail: 'Pair of seals + fork oil',
+    aliases: [
+      'fork oil seal',
+      'front shocker',
+      'shocker seal',
+      'leakage seal',
+      'fork seal',
+      'fork oil',
+    ],
+    commonStockOrder: true,
+  },
+  {
+    id: 'steering-cone-set',
+    name: 'Steering Cone Set',
+    defaultPrice: 480,
+    category: 'part',
+    detail: 'Handle race & ball bearing',
+    aliases: [
+      'steering bearing',
+      'handle bearing',
+      'handle tight',
+      'ball racer',
+      'cone set',
+      'conset',
+    ],
+    commonStockOrder: true,
+  },
+  {
+    id: 'kick-spring',
+    name: 'Kick Starter Spring',
+    defaultPrice: 210,
+    category: 'part',
+    detail: 'Return spring · 1 pc',
+    aliases: ['kick starter spring', 'kick return spring', 'kick ratchet', 'kick spring', 'kick jam'],
+  },
+  {
+    id: 'speedometer-cable',
+    name: 'Speedometer Cable',
+    defaultPrice: 170,
+    category: 'part',
+    detail: 'Inner + sleeve · 1 pc',
+    aliases: [
+      'speedometer cable',
+      'speedo wire',
+      'meter cable',
+      'meter wire',
+      'kanta wire',
+    ],
+  },
+  {
+    id: 'engine-tuning',
+    name: 'Engine Tuning & Tappet Setting',
+    defaultPrice: 250,
+    category: 'labour',
+    detail: 'Valve clearance & idle tune',
+    aliases: [
+      'mileage setting',
+      'tappet setting',
+      'engine tuning',
+      'rpm tuning',
+      'tapit',
+      'tuning',
+    ],
+  },
+  {
+    id: 'oil-filter',
+    name: 'Oil Filter',
+    defaultPrice: 110,
+    category: 'part',
+    detail: 'OEM paper filter · 1 pc',
+    aliases: ['oil filter', 'ayil filter', 'oil jali', 'strainer'],
+  },
+  {
+    id: 'rear-tyre-tube',
+    name: 'Rear Tyre Tube',
+    defaultPrice: 380,
+    category: 'part',
+    detail: 'Heavy duty butyl tube',
+    aliases: [
+      'rear tire tube',
+      'rear tyre tube',
+      'back tube',
+      'tyre tube',
+      'tire tube',
+      'tyube',
+      'tube',
+    ],
+    commonStockOrder: true,
+  },
+  {
+    id: 'mirror-set',
+    name: 'Side Mirror Set',
+    defaultPrice: 320,
+    category: 'part',
+    detail: 'LH + RH rear view pair',
+    aliases: ['looking glass', 'side mirror', 'mirror set', 'sheesha', 'mirror', 'aina'],
+  },
+  {
+    id: 'choke-cable',
+    name: 'Choke Cable',
+    defaultPrice: 140,
+    category: 'part',
+    detail: 'Cold-start lever cable',
+    aliases: ['choke cable', 'choke wire', 'chok cable', 'chok wire'],
+  },
+  {
+    id: 'brake-fluid',
+    name: 'DOT 4 Brake Fluid',
+    defaultPrice: 130,
+    category: 'part',
+    detail: '250 ml hydraulic fluid',
+    aliases: ['brake fluid', 'brake oil', 'disc oil', 'dot 4', 'dot4'],
+  },
+  {
+    id: 'gasket-kit',
+    name: 'Half Engine Gasket Kit',
+    defaultPrice: 340,
+    category: 'part',
+    detail: 'Head + cylinder packing set',
+    aliases: [
+      'cylinder gasket',
+      'engine packing',
+      'head gasket',
+      'packing kit',
+      'gasket kit',
+      'gasket',
+    ],
+    commonStockOrder: true,
+  },
+  {
+    id: 'starter-relay',
+    name: 'Starter Relay / Solenoid',
+    defaultPrice: 290,
+    category: 'part',
+    detail: '12V self-start relay',
+    aliases: [
+      'starter switch',
+      'starter relay',
+      'self switch',
+      'self relay',
+      'relay',
+    ],
+  },
+  {
+    id: 'auto-drive-belt',
+    name: 'Auto-Rickshaw / CVT Drive Belt',
+    defaultPrice: 560,
+    category: 'part',
+    detail: 'Reinforced V-belt · 1 pc',
+    aliases: [
+      'auto-rickshaw belt',
+      'rickshaw belt',
+      'scooter belt',
+      'drive belt',
+      'auto belt',
+      'v-belt',
+      'v belt',
+      'belt',
+    ],
+    commonStockOrder: true,
+  },
+  {
+    id: 'clutch-roller-set',
+    name: 'CVT Clutch Shoe & Roller Set',
+    defaultPrice: 640,
+    category: 'part',
+    detail: 'Scooter variator rollers',
+    aliases: [
+      'variator roller',
+      'pulley roller',
+      'clutch shoe',
+      'roller set',
+      'cvt roller',
+    ],
+    commonStockOrder: true,
+  },
+  {
+    id: 'rear-shock-absorber',
+    name: 'Rear Shock Absorber Pair',
+    defaultPrice: 1450,
+    category: 'part',
+    detail: 'Hydraulic suspension pair',
+    aliases: ['shock absorber', 'rear shocker', 'suspension', 'shocker', 'damper'],
+    commonStockOrder: true,
+  },
+  {
+    id: 'wheel-bearing-set',
+    name: 'Wheel Bearing Set',
+    defaultPrice: 310,
+    category: 'part',
+    detail: '6202/6301 sealed pair',
+    aliases: ['chakka bearing', 'wheel bearing', 'hub bearing', '6202 bearing', 'bearing'],
+  },
+  {
+    id: 'wiring-fuse-check',
+    name: 'Electrical Wiring & Fuse Check',
+    defaultPrice: 180,
+    category: 'labour',
+    detail: 'Charging & short-circuit check',
+    aliases: [
+      'battery charging check',
+      'short circuit',
+      'current check',
+      'wiring check',
+      'wiring',
+      'fuse',
+    ],
+  },
+]
+
+const VEHICLE_PATTERNS: Array<{
+  model: string
+  color: 'orange' | 'blue' | 'green'
+  aliases: string[]
+}> = [
+  { model: 'Bajaj Pulsar 220F', color: 'orange', aliases: ['pulsar 220', 'pulsar 220f', '220f'] },
+  { model: 'Bajaj Pulsar NS200', color: 'orange', aliases: ['pulsar ns200', 'ns200', 'ns 200'] },
+  { model: 'Bajaj Pulsar 150', color: 'orange', aliases: ['pulsar 150', 'pulsar', 'pulser', 'palsar'] },
+  { model: 'Honda Activa 6G', color: 'blue', aliases: ['activa 6g', 'activa 5g', 'activa 125', 'activa', 'aktiva'] },
+  { model: 'TVS Apache RTR 160', color: 'green', aliases: ['apache rtr 160', 'apache 160', 'apache 200', 'apache', 'rtr 160', 'apachi'] },
+  { model: 'Hero Splendor Plus', color: 'orange', aliases: ['splendor plus', 'splendor', 'splender', 'isplendor'] },
+  { model: 'TVS Jupiter', color: 'blue', aliases: ['tvs jupiter', 'jupiter'] },
+  { model: 'Suzuki Access 125', color: 'blue', aliases: ['access 125', 'access', 'axess'] },
+  { model: 'Honda Shine', color: 'green', aliases: ['cb shine', 'honda shine', 'shine', 'sp 125', 'sp125'] },
+  { model: 'Royal Enfield Classic 350', color: 'orange', aliases: ['classic 350', 'royal enfield', 'bullet 350', 'bullet', 'enfield'] },
+  { model: 'Bajaj Auto Rickshaw RE', color: 'green', aliases: ['auto rickshaw', 'autorickshaw', 'bajaj re', 'ape auto', 'auto', 'rickshaw'] },
+  { model: 'Hero HF Deluxe', color: 'orange', aliases: ['hf deluxe', 'deluxe', 'passion pro', 'passion'] },
+  { model: 'Yamaha FZ-S', color: 'blue', aliases: ['yamaha fz', 'fz-s', 'fzs', 'r15'] },
+  { model: 'TVS XL100 Heavy Duty', color: 'green', aliases: ['tvs xl', 'xl 100', 'xl100', 'moped'] },
+]
+
+const HINGLISH_HUNDREDS: Record<string, number> = {
+  ek: 1,
+  do: 2,
+  teen: 3,
+  char: 4,
+  chaar: 4,
+  panch: 5,
+  paanch: 5,
+  che: 6,
+  chhe: 6,
+  saat: 7,
+  aath: 8,
+  nau: 9,
+}
+
+const HINGLISH_TENS: Record<string, number> = {
+  das: 10,
+  bees: 20,
+  tees: 30,
+  chalis: 40,
+  chaalis: 40,
+  pachaas: 50,
+  pachas: 50,
+  saath: 60,
+  sattar: 70,
+  assi: 80,
+  nabbe: 90,
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+export function normalizeHinglishNumbers(text: string): string {
+  let normalized = text.toLowerCase()
+  normalized = normalized.replace(
+    /\b(ek|do|teen|char|chaar|panch|paanch|che|chhe|saat|aath|nau)\s+sau\s+(das|bees|tees|chalis|chaalis|pachaas|pachas|saath|sattar|assi|nabbe)\b/g,
+    (_, h: string, t: string) => String((HINGLISH_HUNDREDS[h] ?? 0) * 100 + (HINGLISH_TENS[t] ?? 0)),
+  )
+  normalized = normalized.replace(
+    /\b(ek|do|teen|char|chaar|panch|paanch|che|chhe|saat|aath|nau)\s+sau\b/g,
+    (_, h: string) => String((HINGLISH_HUNDREDS[h] ?? 1) * 100),
+  )
+  normalized = normalized.replace(/\b(?:ek\s+)?hazaar\b/g, '1000')
+  normalized = normalized.replace(/\bsau\b/g, '100')
+  normalized = normalized.replace(
+    /\b(das|bees|tees|chalis|chaalis|pachaas|pachas|saath|sattar|assi|nabbe)\b/g,
+    (_, t: string) => String(HINGLISH_TENS[t] ?? 0),
+  )
+  return normalized
+}
+
+export function maskNonPriceTokens(text: string): string {
+  let masked = normalizeHinglishNumbers(text)
+  // Mask full Indian registration plates (e.g. TS09 9988, AP 28 AB 7712)
+  masked = masked.replace(/\b[a-z]{2}\s*[-]?\s*\d{1,2}\s*(?:[a-z]{1,3}\s*)?\d{4}\b/gi, (m) => ' '.repeat(m.length))
+  // Mask standalone 4-digit plate numbers
+  masked = masked.replace(/\b\d{4}\b/g, (m) => ' '.repeat(m.length))
+  // Mask oil viscosity & electrical specs so 10w30 / 20w50 / 12v never parse as prices
+  masked = masked.replace(/\b(?:10w-?30|10w-?40|20w-?50|15w-?40|12v|35w|4ah|5ah|xl100|rtr\s*160|rtr\s*200)\b/gi, (m) => ' '.repeat(m.length))
+  // Mask bike model numbers so Pulsar 150 / Activa 6G / Classic 350 never parse as prices
+  masked = masked.replace(
+    /\b(?:pulsar|pulser|palsar|apache|apachi|rtr|classic|bullet|access|shine|sp|fz|jupiter|duke)\s*(?:125|150|160|180|200|220f?|350|100)\b/gi,
+    (m) => ' '.repeat(m.length),
+  )
+  return masked
+}
+
+export function extractSpokenPrice(snippet: string): number | null {
+  const cleaned = maskNonPriceTokens(snippet)
+  const match = cleaned.match(/(?:₹|rs\.?|inr)?\s*(\d{2,4})\s*(?:₹|rs\.?|rupaye|rupees|\/-)?\b/i)
+  if (!match) return null
+  const value = Number.parseInt(match[1], 10)
+  if (!Number.isFinite(value) || value < 10 || value > 25000) return null
+  return value
+}
+
+export function detectVehicleModel(text: string): DetectedVehicle | null {
+  const lower = text.toLowerCase()
+  const sorted = VEHICLE_PATTERNS.flatMap((entry) =>
+    entry.aliases.map((alias) => ({ entry, alias })),
+  ).sort((a, b) => b.alias.length - a.alias.length)
+
+  for (const { entry, alias } of sorted) {
+    const regex = new RegExp(`\\b${escapeRegex(alias)}\\b`, 'i')
+    if (regex.test(lower)) {
+      return { model: entry.model, color: entry.color }
+    }
+  }
+  return null
+}
+
+export function findCatalogParts(text: string): MatchedCatalogPart[] {
+  const normalized = normalizeHinglishNumbers(text)
+  const maskedForPrice = maskNonPriceTokens(text)
+
+  const candidates = PARTS_CATALOG.flatMap((part) =>
+    part.aliases.map((alias) => ({ part, alias })),
+  ).sort((a, b) => b.alias.length - a.alias.length)
+
+  const consumed = new Array<boolean>(normalized.length).fill(false)
+  const matchedPartIds = new Set<string>()
+  const matches: MatchedCatalogPart[] = []
+
+  for (const { part, alias } of candidates) {
+    if (matchedPartIds.has(part.id)) continue
+    const regex = new RegExp(`\\b${escapeRegex(alias)}\\b`, 'ig')
+    let hit: RegExpExecArray | null
+    while ((hit = regex.exec(normalized)) !== null) {
+      const start = hit.index
+      const end = start + hit[0].length
+      let overlaps = false
+      for (let i = start; i < end; i++) {
+        if (consumed[i]) {
+          overlaps = true
+          break
+        }
+      }
+      if (overlaps) continue
+
+      for (let i = start; i < end; i++) consumed[i] = true
+      matchedPartIds.add(part.id)
+
+      // Look for a price right after the alias (within 24 chars, stopping at comma/conjunction)
+      const afterSlice = maskedForPrice.slice(end, Math.min(maskedForPrice.length, end + 28)).split(/[,.;]/)[0]
+      const beforeSlice = maskedForPrice.slice(Math.max(0, start - 16), start).split(/[,.;]/).pop() ?? ''
+
+      const afterPriceMatch = afterSlice.match(
+        /^\s*(?:ka|ke|ki|for|at|rs\.?|₹|charge|is|:|=)?\s*(?:₹|rs\.?)?\s*(\d{2,4})\b(?:\s*(?:ka|rs\.?|rupaye|rupees|\/-))?/i,
+      )
+      const beforePriceMatch = beforeSlice.match(/(?:₹|rs\.?)?\s*(\d{2,4})\s*(?:ka|ke|ki|wala|wali)?\s*$/i)
+
+      const rawPriceStr = afterPriceMatch?.[1] ?? beforePriceMatch?.[1]
+      const parsedPrice = rawPriceStr ? Number.parseInt(rawPriceStr, 10) : NaN
+      const hasExplicitPrice = Number.isFinite(parsedPrice) && parsedPrice >= 10 && parsedPrice <= 25000
+
+      matches.push({
+        part,
+        matchedAlias: hit[0],
+        price: hasExplicitPrice ? parsedPrice : part.defaultPrice,
+        hasExplicitPrice,
+        index: start,
+      })
+      break
+    }
+  }
+
+  return matches.sort((a, b) => a.index - b.index)
+}
