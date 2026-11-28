@@ -198,6 +198,9 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'service',
       'labour',
       'labor',
+      'leber',
+      'laver',
+      'lebar',
       'pani',
     ],
   },
@@ -563,8 +566,25 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+export function normalizeAsrTypos(text: string): string {
+  let out = text
+  // Map contextual Indian-English ASR mishearings for "labour" ONLY when paired with price/update cues
+  // (and never when preceded by fluid words like "oil level" / "coolant level" / "fuel level").
+  if (
+    /\b(?:karo|kardo|kar do|change|fix|update|cheyyi|nahi|nai|nahin|rupees|rupaye|rs\.?|₹|\d+)\b/i.test(
+      out,
+    )
+  ) {
+    out = out.replace(
+      /\b(?:(oil|coolant|fuel|petrol|brake|battery|water)\s+)?(level|leval|neighbor|neighbour|leber|laver|lebar)\b/gi,
+      (full, fluidPrefix: string | undefined) => (fluidPrefix ? full : 'labour'),
+    )
+  }
+  return out
+}
+
 export function normalizeHinglishNumbers(text: string): string {
-  let normalized = text.toLowerCase()
+  let normalized = normalizeAsrTypos(text).toLowerCase()
   normalized = normalized.replace(
     /\b(ek|do|teen|char|chaar|panch|paanch|che|chhe|saat|aath|nau)\s+sau\s+(das|bees|tees|chalis|chaalis|pachaas|pachas|saath|sattar|assi|nabbe)\b/g,
     (_, h: string, t: string) => String((HINGLISH_HUNDREDS[h] ?? 0) * 100 + (HINGLISH_TENS[t] ?? 0)),

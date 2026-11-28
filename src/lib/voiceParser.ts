@@ -2,6 +2,7 @@ import {
   detectVehicleModel,
   extractSpokenPrice,
   findCatalogParts,
+  maskNonPriceTokens,
   normalizeHinglishNumbers,
   type PartCategory,
 } from '@/lib/partsCatalog'
@@ -182,6 +183,25 @@ export function parseVoiceCommand(
     }
   }
 
+  // 1b. Guard against absurd ASR number-mashing (e.g. "300 nahi 400" -> "30900" or > ₹15,000)
+  const maskedPrices = maskNonPriceTokens(trimmed)
+  const absurdNumberMatch = maskedPrices.match(/\b(\d{5,})\b(?!\s*km\b)/i)
+  const absurdValue = absurdNumberMatch ? Number.parseInt(absurdNumberMatch[1], 10) : 0
+  if (absurdValue > 15000 || matchedParts.some((m) => m.hasExplicitPrice && m.price > 15000)) {
+    const safePrice = matchedParts[0]?.part.defaultPrice ?? 50
+    const label = matchedParts[0]?.part.name ?? (cleanCustomName(trimmed) || 'Unclear price')
+    return {
+      intent: 'UNCERTAIN_INPUT',
+      rawText: trimmed,
+      suggestedName: `${label} (Confirm Price?)`,
+      suggestedPrice: safePrice,
+      clarificationPrompt: `Unusual amount detected (${absurdValue > 15000 ? `₹${absurdValue.toLocaleString('en-IN')}` : 'check price'}) — "${trimmed}"`,
+      confidence: 'low',
+      spokenReply: 'Price bahut zyada ya unclear lag raha hai — dobara confirm karo?',
+      summary: `${label} · Confirm Price?`,
+    }
+  }
+
   // 2. Workflow actions (Mark Paid / Approve Estimate / Send Estimate)
   if (/\b(?:mark paid|payment done|paise mil gaye|paid ho gaya|upi done|bill paid|payment received|paisa aaya)\b/i.test(normalized)) {
     const plateRef = fullPlate ?? fourDigits ?? activePlate
@@ -235,32 +255,58 @@ export function parseVoiceCommand(
     }
   }
 
-  // 4. Inline Price Correction (e.g. "350 nahi 450", "400 ko 450 karo", "labour 450 karo", "fix 350 to 450", "450 cheyyi")
+  // 4. Inline Price Correction (e.g. "350 nahi 450", "400 nai 450 labour karo", "not 350, 450", "450 instead of 350", "fix 350 to 450", "450 cheyyi")
   const twoNumberFixMatch = normalized.match(
-    /\b(\d{2,4})\s*(?:nahi|na|ko|se|to|->|→)\s*(?:[a-z]+\s+){0,2}(\d{2,4})\b/i,
+    /\b(\d{2,4})\s*(?:nahi|nai|nahin|na|ko|se|to|->|→)\s*(?:[a-z]+\s+){0,3}(\d{2,4})\b/i,
+  )
+  const notOldNewMatch = normalized.match(
+    /\b(?:not|no)\s+(\d{2,4})[,\s]+(?:make\s+it\s+|change\s+to\s+|it'?s\s+)?(\d{2,4})\b/i,
+  )
+  const insteadOfMatch = normalized.match(
+    /\b(\d{2,4})\s+instead\s+of\s+(\d{2,4})\b/i,
+  )
+  const insteadPrefixMatch = normalized.match(
+    /\binstead\s+of\s+(\d{2,4})[,\s]+(?:make\s+it\s+|put\s+)?(\d{2,4})\b/i,
   )
   const singleTargetFixMatch = normalized.match(
-    /\b(?:labour|labor|oil|pad|shoe|clutch|plug|filter|service|price|rate|amount)\s*(?:ko|ka|price)?\s*(\d{2,4})\s*(?:karo|kardo|kar do|cheyyi|lagao|fix|update|set)?\b/i,
+    /\b(?:labour|labor|oil|pad|shoe|clutch|plug|filter|service|price|rate|amount)\s*(?:ko|ka|to|for|price)?\s*(\d{2,4})\s*(?:karo|kardo|kar do|cheyyi|lagao|fix|update|set)?\b/i,
   )
   const cheyyiFixMatch = normalized.match(/\b(\d{2,4})\s*(?:karo|kardo|kar do|cheyyi)\b/i)
 
   if (
     twoNumberFixMatch ||
-    (/\b(?:nahi|fix|update|change|karo|kardo|cheyyi)\b/i.test(normalized) &&
+    notOldNewMatch ||
+    insteadOfMatch ||
+    insteadPrefixMatch ||
+    (/\b(?:nahi|nai|nahin|fix|update|change|karo|kardo|cheyyi|instead)\b/i.test(normalized) &&
       !/\b(?:add|jal gaya|kharab|extra|lagao|daalo|naya)\b/i.test(normalized) &&
       (singleTargetFixMatch || cheyyiFixMatch) &&
       !CREATE_CUE_REGEX.test(normalized) &&
       !fullPlate)
   ) {
-    const oldPrice = twoNumberFixMatch ? Number.parseInt(twoNumberFixMatch[1], 10) : undefined
+    const oldPrice = twoNumberFixMatch
+      ? Number.parseInt(twoNumberFixMatch[1], 10)
+      : notOldNewMatch
+        ? Number.parseInt(notOldNewMatch[1], 10)
+        : insteadOfMatch
+          ? Number.parseInt(insteadOfMatch[2], 10)
+          : insteadPrefixMatch
+            ? Number.parseInt(insteadPrefixMatch[1], 10)
+            : undefined
     const newPrice = twoNumberFixMatch
       ? Number.parseInt(twoNumberFixMatch[2], 10)
-      : Number.parseInt((singleTargetFixMatch?.[1] ?? cheyyiFixMatch?.[1]) as string, 10)
+      : notOldNewMatch
+        ? Number.parseInt(notOldNewMatch[2], 10)
+        : insteadOfMatch
+          ? Number.parseInt(insteadOfMatch[1], 10)
+          : insteadPrefixMatch
+            ? Number.parseInt(insteadPrefixMatch[2], 10)
+            : Number.parseInt((singleTargetFixMatch?.[1] ?? cheyyiFixMatch?.[1]) as string, 10)
     const targetHint =
       matchedParts[0]?.part.name ??
       (/\b(?:labour|labor)\b/i.test(normalized) ? 'labour' : undefined)
 
-    if (Number.isFinite(newPrice) && newPrice >= 10) {
+    if (Number.isFinite(newPrice) && newPrice >= 10 && newPrice <= 15000) {
       return {
         intent: 'UPDATE_PRICE',
         oldPrice,
@@ -269,7 +315,7 @@ export function parseVoiceCommand(
         plate: targetPlate,
         confidence: 'high',
         spokenReply: `${targetHint ?? 'Rate'} ₹${newPrice} par update kar diya.`,
-        summary: `${targetHint ?? 'Price'} ${oldPrice ? `₹${oldPrice} → ` : ''}₹${newPrice}${targetPlate ? ` · ${targetPlate}` : ''}`,
+        summary: `${targetHint ?? 'Price'} ${oldPrice ? `₹${oldPrice} → ` : ''}₹${newPrice}`,
       }
     }
   }
@@ -382,7 +428,7 @@ export function parseVoiceCommand(
       plate: targetPlate,
       confidence: 'high',
       spokenReply: `${items.map((i) => `${i.name} ₹${i.price}`).join(', ')} add kar diya${items.some((i) => i.needsApproval) ? ', customer approval chahiye' : ''}.`,
-      summary: `${items.map((i) => `${i.name} ₹${i.price}`).join(', ')}${targetPlate ? ` · ${targetPlate}` : ''}`,
+      summary: items.map((i) => `${i.name} ₹${i.price}`).join(', '),
     }
   }
 
@@ -392,6 +438,7 @@ export function parseVoiceCommand(
   if (
     /\b(?:add|lagao|daalo|jodo|extra)\b/i.test(normalized) &&
     customPrice !== null &&
+    customPrice <= 15000 &&
     customName.length >= 2
   ) {
     const formattedName = customName.charAt(0).toUpperCase() + customName.slice(1)
@@ -411,7 +458,7 @@ export function parseVoiceCommand(
       plate: targetPlate,
       confidence: 'medium',
       spokenReply: `${formattedName} ₹${customPrice} add kar diya.`,
-      summary: `${formattedName} ₹${customPrice}${targetPlate ? ` · ${targetPlate}` : ''}`,
+      summary: `${formattedName} ₹${customPrice}`,
     }
   }
 
