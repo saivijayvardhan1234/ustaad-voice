@@ -119,6 +119,11 @@ function mapMicError(errorCode: string): { message: string; fatal: boolean } {
         message: '',
         fatal: false,
       }
+    case 'language-not-supported':
+      return {
+        message: 'Speech language unsupported — switching to en-IN.',
+        fatal: false,
+      }
     case 'network':
       return {
         message: 'Browser speech service offline — Wispr Flow & local parser active.',
@@ -239,6 +244,9 @@ export function useVoiceIO({
   const fatalErrorRef = useRef(false)
   const unmountedRef = useRef(false)
   const intentionalStopRef = useRef(false)
+  const langOverrideRef = useRef<string | null>(null)
+  const teFallbackUsedRef = useRef(false)
+  const retryingLocaleRef = useRef(false)
 
   useEffect(() => {
     onFinalRef.current = onFinalTranscript
@@ -371,7 +379,8 @@ export function useVoiceIO({
       }
 
       const recognition = new Ctor()
-      recognition.lang = VOICE_LANGUAGE_LOCALE[language]
+      const activeLocale = langOverrideRef.current ?? VOICE_LANGUAGE_LOCALE[language]
+      recognition.lang = activeLocale
       recognition.continuous = true
       recognition.interimResults = true
       recognition.maxAlternatives = 1
@@ -445,6 +454,35 @@ export function useVoiceIO({
       }
 
       recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
+        if (
+          activeLocale === 'te-IN' &&
+          !teFallbackUsedRef.current &&
+          (event.error === 'language-not-supported' ||
+            event.error === 'audio-capture' ||
+            event.error === 'no-speech')
+        ) {
+          teFallbackUsedRef.current = true
+          langOverrideRef.current = 'en-IN'
+          retryingLocaleRef.current = true
+          const retryPhase: 'standby' | 'capturing' =
+            phaseRef.current === 'capturing' ? 'capturing' : 'standby'
+          setMicError("Telugu speech unavailable here — retrying with 'en-IN' for Tenglish.")
+          try {
+            recognition.abort()
+          } catch {
+            // ignore abort errors
+          }
+          if (restartTimerRef.current !== null) {
+            window.clearTimeout(restartTimerRef.current)
+          }
+          restartTimerRef.current = window.setTimeout(() => {
+            if (!unmountedRef.current) {
+              startSessionRef.current(retryPhase)
+            }
+          }, 180)
+          return
+        }
+
         const mapped = mapMicError(event.error)
         if (mapped.message) {
           setMicError(mapped.message)
@@ -461,6 +499,11 @@ export function useVoiceIO({
       recognition.onend = () => {
         recognitionRef.current = null
         if (unmountedRef.current) return
+
+        if (retryingLocaleRef.current) {
+          retryingLocaleRef.current = false
+          return
+        }
 
         // Preserve any captured words across automatic browser continuous-session resets
         if (phaseRef.current === 'capturing' && activeSessionTextRef.current.trim()) {
@@ -510,6 +553,8 @@ export function useVoiceIO({
   }, [startRecognitionSession])
 
   useEffect(() => {
+    langOverrideRef.current = null
+    teFallbackUsedRef.current = false
     if (phaseRef.current === 'standby' && handsFreeRef.current && !isSpeakingTtsRef.current) {
       startSessionRef.current('standby')
     }

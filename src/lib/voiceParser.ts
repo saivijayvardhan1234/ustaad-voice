@@ -146,7 +146,10 @@ function extractFourDigits(text: string): string | null {
 
 function cleanCustomName(raw: string): string {
   return raw
-    .replace(/\b(?:uh+|um+|hmm+|khrr+|shhh+|maybe|shayad|rupees|rupaye|rs\.?|add karo|add|lagao|daalo|remove|hata do|nikal do|please|bhai)\b/gi, ' ')
+    .replace(
+      /\b(?:uh+|um+|hmm+|khrr+|shhh+|maybe|shayad|rupees|rupaye|rupayalu|rs\.?|add karo|add cheyyi|add|veyyi|cheyyi|pettu|marchali|marchu|lagao|daalo|remove|hata do|nikal do|teeseyi|please|bhai)\b/gi,
+      ' ',
+    )
     .replace(/₹|\d+/g, ' ')
     .replace(/[.?…!]+/g, ' ')
     .replace(/\s+/g, ' ')

@@ -33,6 +33,9 @@ export const PARTS_CATALOG: CatalogPart[] = [
     aliases: [
       'engine oil',
       'oil marchali',
+      'ayil marchali',
+      'oil veyyi',
+      'ayil veyyi',
       'oil change',
       'engine tel',
       '20w50',
@@ -58,6 +61,8 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'front brake pad',
       'front disc pad',
       'samne ka brake',
+      'brake pad veyyi',
+      'brake marchali',
       'brake pad',
       'brayk pad',
       'front brake',
@@ -74,6 +79,8 @@ export const PARTS_CATALOG: CatalogPart[] = [
     detail: 'Drum shoe · 1 set',
     aliases: [
       'rear brake shoe',
+      'venaka brake shoe',
+      'brake shoe veyyi',
       'piche ka brake',
       'venaka brake',
       'brake lining',
@@ -91,6 +98,8 @@ export const PARTS_CATALOG: CatalogPart[] = [
     detail: 'OEM friction kit · 1 set',
     aliases: [
       'clutch plate kit',
+      'clutch plate marchu',
+      'clutch plate marchali',
       'clutch jal gaya',
       'clutch plate',
       'kalach plate',
@@ -574,6 +583,22 @@ const HINGLISH_TENS: Record<string, number> = {
   nabbe: 90,
 }
 
+const TELUGU_UNITS: Record<string, number> = {
+  okati: 1,
+  rendu: 2,
+  moodu: 3,
+  nalugu: 4,
+  naalugu: 4,
+  aidu: 5,
+  aru: 6,
+  aaru: 6,
+  edu: 7,
+  eedu: 7,
+  enimidi: 8,
+  tommidi: 9,
+  padi: 10,
+}
+
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -597,6 +622,7 @@ export function normalizeAsrTypos(text: string): string {
 
 export function normalizeHinglishNumbers(text: string): string {
   let normalized = normalizeAsrTypos(text).toLowerCase()
+  // Compound Hindi/Hinglish hundreds + tens
   normalized = normalized.replace(
     /\b(ek|do|teen|char|chaar|panch|paanch|che|chhe|saat|aath|nau)\s+sau\s+(das|bees|tees|chalis|chaalis|pachaas|pachas|saath|sattar|assi|nabbe)\b/g,
     (_, h: string, t: string) => String((HINGLISH_HUNDREDS[h] ?? 0) * 100 + (HINGLISH_TENS[t] ?? 0)),
@@ -605,11 +631,31 @@ export function normalizeHinglishNumbers(text: string): string {
     /\b(ek|do|teen|char|chaar|panch|paanch|che|chhe|saat|aath|nau)\s+sau\b/g,
     (_, h: string) => String((HINGLISH_HUNDREDS[h] ?? 1) * 100),
   )
+  // Compound Telugu hundreds (e.g. "rendu vandalu" -> 200, "aidu vanda" -> 500) & thousands
+  normalized = normalized.replace(
+    /\b(okati|rendu|moodu|nalugu|naalugu|aidu|aru|aaru|edu|eedu|enimidi|tommidi)\s+(?:vandalu|vandha|vanda)\b/g,
+    (_, u: string) => String((TELUGU_UNITS[u] ?? 1) * 100),
+  )
+  normalized = normalized.replace(
+    /\b(?:oka|okati)\s+(?:veyyi|veyi|velu)\b/g,
+    '1000',
+  )
+  normalized = normalized.replace(
+    /\b(rendu|moodu|nalugu|naalugu|aidu|aru|aaru|edu|eedu|enimidi|tommidi)\s+velu\b/g,
+    (_, u: string) => String((TELUGU_UNITS[u] ?? 1) * 1000),
+  )
+  normalized = normalized.replace(/\b(?:oka\s+)?(?:veyyi|veyi)(?=\s*(?:rupayalu|rupees|rupaye|rs\.?|₹)\b)/g, '1000')
+  normalized = normalized.replace(/\boka\s+(?:veyyi|veyi)\b/g, '1000')
+  normalized = normalized.replace(/\b(?:vandalu|vandha|vanda)\b/g, '100')
   normalized = normalized.replace(/\b(?:ek\s+)?hazaar\b/g, '1000')
   normalized = normalized.replace(/\bsau\b/g, '100')
   normalized = normalized.replace(
     /\b(das|bees|tees|chalis|chaalis|pachaas|pachas|saath|sattar|assi|nabbe)\b/g,
     (_, t: string) => String(HINGLISH_TENS[t] ?? 0),
+  )
+  normalized = normalized.replace(
+    /\b(okati|rendu|moodu|nalugu|naalugu|aidu|aru|aaru|edu|eedu|enimidi|tommidi|padi)\b/g,
+    (_, u: string) => String(TELUGU_UNITS[u] ?? 0),
   )
   return normalized
 }
