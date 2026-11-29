@@ -45,6 +45,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'ayil',
       'oil',
       'tel',
+      'ఆయిల్',
     ],
   },
   {
@@ -61,6 +62,8 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'brayk pad',
       'front brake',
       'disc pad',
+      'బ్రేక్ ప్యాడ్',
+      'బ్రేక్',
     ],
   },
   {
@@ -77,6 +80,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'brake shoe',
       'rear brake',
       'back brake',
+      'వెనక బ్రేక్',
     ],
   },
   {
@@ -93,6 +97,8 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'klach plate',
       'clutch kit',
       'clutch set',
+      'క్లచ్ ప్లేట్',
+      'క్లచ్',
     ],
     commonStockOrder: true,
   },
@@ -137,6 +143,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'ispack plug',
       'ngk plug',
       'plug',
+      'స్పార్క్ ప్లగ్',
     ],
   },
   {
@@ -161,6 +168,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'chain set',
       'chain kit',
       'sprocket',
+      'చైన్ కిట్',
     ],
     commonStockOrder: true,
   },
@@ -179,6 +187,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'chain tight',
       'chain spray',
       'chain lube',
+      'చైన్',
     ],
   },
   {
@@ -202,6 +211,8 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'laver',
       'lebar',
       'pani',
+      'లేబర్',
+      'పని',
     ],
   },
   {
@@ -210,7 +221,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
     defaultPrice: 1350,
     category: 'part',
     detail: 'MF sealed battery · warranty',
-    aliases: ['cell battery', 'battery', 'battry', 'betri', 'amaron', 'exide'],
+    aliases: ['cell battery', 'battery', 'battry', 'betri', 'amaron', 'exide', 'బ్యాటరీ'],
     commonStockOrder: true,
   },
   {
@@ -281,6 +292,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'panchar',
       'puncher',
       'flat tyre',
+      'పంక్చర్',
     ],
   },
   {
@@ -656,11 +668,15 @@ export function findCatalogParts(text: string): MatchedCatalogPart[] {
 
   for (const { part, alias } of candidates) {
     if (matchedPartIds.has(part.id)) continue
-    const regex = new RegExp(`\\b${escapeRegex(alias)}\\b`, 'ig')
+    const hasNonAscii = /[^\x00-\x7F]/.test(alias)
+    const regex = hasNonAscii
+      ? new RegExp(`(?:^|[\\s,.;:!?()'"-])${escapeRegex(alias)}(?=$|[\\s,.;:!?()'"-])`, 'ig')
+      : new RegExp(`\\b${escapeRegex(alias)}\\b`, 'ig')
     let hit: RegExpExecArray | null
     while ((hit = regex.exec(normalized)) !== null) {
-      const start = hit.index
-      const end = start + hit[0].length
+      const leadingBoundary = hasNonAscii && hit[0].length > alias.length ? hit[0].indexOf(alias) : 0
+      const start = hit.index + Math.max(0, leadingBoundary)
+      const end = start + alias.length
       let overlaps = false
       for (let i = start; i < end; i++) {
         if (consumed[i]) {

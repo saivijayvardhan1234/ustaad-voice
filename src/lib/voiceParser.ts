@@ -83,6 +83,7 @@ export type ParsedVoiceResult =
       rawText: string
       suggestedName: string
       suggestedPrice: number
+      shouldFlagOnCard: boolean
       clarificationPrompt: string
       confidence: 'low'
       spokenReply: string
@@ -96,16 +97,34 @@ const APPROVAL_ADDON_REGEX =
   /\b(?:jal gaya|add-?on|addon|extra|kharab|mid-?repair|needs? approval|approval|toot gaya|broken)\b/i
 
 const ORDER_PARTS_REGEX =
-  /\b(?:shop se mangwa\w*|mangwa\w*|order from shop|parts runner|out of stock|dukhan se|dukaan se|shop nunchi|market se|order karo)\b/i
+  /(?:\b(?:shop\s+se\s+mangwa\w*|mangwa\w*|order\s+from\s+shop|parts\s+runner|out\s+of\s+stock|dukhan\s+se|dukaan\s+se|shop\s+nunchi|shop\s+lo\s+teesukura|market\s+se|order\s+karo)\b|షాప్\s*నుంచి)/i
 
 const RECALL_HISTORY_REGEX =
-  /\b(?:pichli baar|pichla|last time|history|memory|oil kab|mundu em|record|purana|previous|kab badla|kab hua)\b/i
+  /(?:\b(?:pichli\s+baar|pichla|last\s+time(?:\s+em\s+chesam)?|history|memory|oil\s+kab|mundu\s+em|record|purana|previous|kab\s+badla|kab\s+hua)\b|హిస్టరీ)/i
 
 const REMOVE_ITEM_REGEX =
-  /\b(?:hata do|hatado|hatao|remove|nikal do|nikaldo|nikalo|cancel|delete|teeseyi|theesey|drop)\b/i
+  /(?:\b(?:hata\s+do|hatado|hatao|remove|nikal\s+do|nikaldo|nikalo|cancel|delete|teeseyi|teesei|theesey|drop)\b|తీయండి|తీసేయండి)/i
 
 const CREATE_CUE_REGEX =
   /\b(?:naya card|new card|new job|create|banao|bana do|entry karo|open bay)\b/i
+
+const MARK_PAID_REGEX =
+  /(?:\b(?:pe\s+kar\s+diy[ae]|pe\s+kar\s+do|pe\s+kardiya|pay\s+kar\s+diy[ae]|pay\s+kardiye|pay\s+kardiya|pay\s+kar\s+do|paid\s+kar\s+do|paid\s+ho\s+gaya|mark\s+paid|payment\s+done|payment\s+ho\s+gaya|paisa\s+aa\s+gaya|paise\s+aa\s+gaye|paise\s+mil\s+gaye|paise\s+de\s+diye|paisa\s+de\s+diya|bill\s+paid|bill\s+clear|upi\s+done|payment\s+received|paisa\s+aaya|dabbulu\s+ichadu|dabbulu\s+ichaadu|dabbulu\s+vachayi|dabbulu\s+vachaayi|pay\s+chesadu|pay\s+chesaadu|payment\s+aipoyindi|payment\s+ayipoyindi|bill\s+kattesadu|bill\s+kattesaadu|bill\s+kattaru)\b|పేమెంట్\s*అయిపోయింది|డబ్బులు\s*ఇచ్చాడు|పేమెంట్\s*అయ్యింది|బిల్\s*కట్టేశాడు)/i
+
+const APPROVE_ESTIMATE_REGEX =
+  /(?:\b(?:approve|approved|customer\s+approved|ok\s+bol\s+diya|ok\s+kar\s+diya|haan\s+bol\s+diya|manzoor|approve\s+chesadu|approve\s+chesaadu|ok\s+cheppadu|ok\s+cheppaadu)\b|సరే\s*చెప్పాడు|అప్రూవ్)/i
+
+const SEND_ESTIMATE_REGEX =
+  /(?:\b(?:send\s+estimate|customer\s+ko\s+bhejo|whatsapp\s+bhejo|estimate\s+bhejo|whatsapp\s+estimate|estimate\s+send|bill\s+bhejo|whatsapp\s+pampu|bill\s+pampu|estimate\s+pampu)\b|వాట్సాప్\s*పంపు|బిల్\s*పంపు)/i
+
+function hasCardFlagSignal(text: string): boolean {
+  const hasPriceCue = /₹|\b(?:rs\.?|rupees?|rupaye)\b|\d+/i.test(text)
+  const hasHardwareNoun =
+    /\b(?:change|replace|bracket|part|nut|bolt|wire|cable|brake|oil|clutch|plug|filter|chain|shoe|pad|bulb|horn|battery|tyre|tire|tube|mirror|relay|gasket|shocker|bearing)\b/i.test(
+      text,
+    ) || /(?:ఆయిల్|బ్రేక్|క్లచ్|ప్లగ్|చైన్|బ్యాటరీ|పంక్చర్)/.test(text)
+  return hasPriceCue || hasHardwareNoun
+}
 
 function extractFullPlate(text: string): string | null {
   const match = text
@@ -145,6 +164,7 @@ export function parseVoiceCommand(
       rawText: trimmed,
       suggestedName: 'Unclear voice note',
       suggestedPrice: 50,
+      shouldFlagOnCard: false,
       clarificationPrompt: 'Awaz clear nahi aayi — price ya part dobara bolo?',
       confidence: 'low',
       spokenReply: 'Awaz clear nahi aayi — price ya part dobara bolo?',
@@ -158,12 +178,14 @@ export function parseVoiceCommand(
   const targetPlate = fullPlate ?? (fourDigits ? undefined : activePlate)
   const matchedParts = findCatalogParts(trimmed)
   const vehicle = detectVehicleModel(trimmed)
+  const shouldFlagOnCard = hasCardFlagSignal(trimmed)
 
   // 1. Noisy / uncertain input check (explicit hesitation/noise markers without a clear create/recall/workflow command)
   if (
     NOISE_MARKER_REGEX.test(trimmed) &&
     !CREATE_CUE_REGEX.test(normalized) &&
-    !RECALL_HISTORY_REGEX.test(normalized)
+    !RECALL_HISTORY_REGEX.test(normalized) &&
+    !MARK_PAID_REGEX.test(normalized)
   ) {
     const guessedPrice = extractSpokenPrice(trimmed) ?? matchedParts[0]?.price ?? 50
     const cleanedPart = matchedParts[0]?.part.name ?? cleanCustomName(trimmed)
@@ -176,6 +198,7 @@ export function parseVoiceCommand(
       rawText: trimmed,
       suggestedName,
       suggestedPrice: guessedPrice,
+      shouldFlagOnCard,
       clarificationPrompt: `Voice unclear: "${trimmed}"`,
       confidence: 'low',
       spokenReply: 'Awaz clear nahi aayi — price ya part dobara bolo?',
@@ -195,6 +218,7 @@ export function parseVoiceCommand(
       rawText: trimmed,
       suggestedName: `${label} (Confirm Price?)`,
       suggestedPrice: safePrice,
+      shouldFlagOnCard: true,
       clarificationPrompt: `Unusual amount detected (${absurdValue > 15000 ? `₹${absurdValue.toLocaleString('en-IN')}` : 'check price'}) — "${trimmed}"`,
       confidence: 'low',
       spokenReply: 'Price bahut zyada ya unclear lag raha hai — dobara confirm karo?',
@@ -203,7 +227,7 @@ export function parseVoiceCommand(
   }
 
   // 2. Workflow actions (Mark Paid / Approve Estimate / Send Estimate)
-  if (/\b(?:mark paid|payment done|paise mil gaye|paid ho gaya|upi done|bill paid|payment received|paisa aaya)\b/i.test(normalized)) {
+  if (MARK_PAID_REGEX.test(normalized)) {
     const plateRef = fullPlate ?? fourDigits ?? activePlate
     return {
       intent: 'WORKFLOW_ACTION',
@@ -216,9 +240,8 @@ export function parseVoiceCommand(
   }
 
   if (
-    /\b(?:approve|approved|customer approved|ok kar diya|haan bol diya|manzoor)\b/i.test(normalized) &&
-    !/\b(?:needs?\s+approval|approval\s+chahiye)\b/i.test(normalized) &&
-    matchedParts.length === 0
+    APPROVE_ESTIMATE_REGEX.test(normalized) &&
+    !/\b(?:needs?\s+approval|approval\s+chahiye|add|jal\s+gaya|lagao)\b/i.test(normalized)
   ) {
     const plateRef = fullPlate ?? fourDigits ?? activePlate
     return {
@@ -231,7 +254,7 @@ export function parseVoiceCommand(
     }
   }
 
-  if (/\b(?:send estimate|customer ko bhejo|whatsapp bhejo|estimate bhejo|whatsapp estimate|estimate send)\b/i.test(normalized)) {
+  if (SEND_ESTIMATE_REGEX.test(normalized)) {
     const plateRef = fullPlate ?? fourDigits ?? activePlate
     return {
       intent: 'WORKFLOW_ACTION',
@@ -255,10 +278,11 @@ export function parseVoiceCommand(
     }
   }
 
-  // 4. Inline Price Correction (e.g. "350 nahi 450", "400 nai 450 labour karo", "not 350, 450", "450 instead of 350", "fix 350 to 450", "450 cheyyi")
+  // 4. Inline Price Correction (e.g. "350 nahi 450", "350 kadu 450 cheyyi", "400 nai 450 labour karo", "not 350, 450", "450 instead of 350", "450 cheyyi")
   const twoNumberFixMatch = normalized.match(
-    /\b(\d{2,4})\s*(?:nahi|nai|nahin|na|ko|se|to|->|→)\s*(?:[a-z]+\s+){0,3}(\d{2,4})\b/i,
+    /\b(\d{2,4})\s*(?:nahi|nai|nahin|na|kadu|kaadu|ko|se|to|->|→)\s*(?:[a-z]+\s+){0,3}(\d{2,4})\b/i,
   )
+  const teluguTwoNumberMatch = normalized.match(/(\d{2,4})\s*కాదు\s*(\d{2,4})/)
   const notOldNewMatch = normalized.match(
     /\b(?:not|no)\s+(\d{2,4})[,\s]+(?:make\s+it\s+|change\s+to\s+|it'?s\s+)?(\d{2,4})\b/i,
   )
@@ -269,42 +293,58 @@ export function parseVoiceCommand(
     /\binstead\s+of\s+(\d{2,4})[,\s]+(?:make\s+it\s+|put\s+)?(\d{2,4})\b/i,
   )
   const singleTargetFixMatch = normalized.match(
-    /\b(?:labour|labor|oil|pad|shoe|clutch|plug|filter|service|price|rate|amount)\s*(?:ko|ka|to|for|price)?\s*(\d{2,4})\s*(?:karo|kardo|kar do|cheyyi|lagao|fix|update|set)?\b/i,
+    /(?:\b(?:labour|labor|oil|pad|shoe|clutch|plug|filter|service|price|rate|amount)\s*(?:ko|ka|to|for|price)?\s*(\d{2,4})\s*(?:karo|kardo|kar\s+do|cheyyi|pettu|marchu|marchali|lagao|fix|update|set)?\b|(?:లేబర్|పని)\s*(\d{2,4}))/i,
   )
-  const cheyyiFixMatch = normalized.match(/\b(\d{2,4})\s*(?:karo|kardo|kar do|cheyyi)\b/i)
+  const cheyyiFixMatch = normalized.match(
+    /(?:\b(\d{2,4})\s*(?:karo|kardo|kar\s+do|cheyyi|pettu|marchu|marchali)\b|(\d{2,4})\s*(?:చెయ్యి|పెట్టు|మార్చాలి))/i,
+  )
 
   if (
     twoNumberFixMatch ||
+    teluguTwoNumberMatch ||
     notOldNewMatch ||
     insteadOfMatch ||
     insteadPrefixMatch ||
-    (/\b(?:nahi|nai|nahin|fix|update|change|karo|kardo|cheyyi|instead)\b/i.test(normalized) &&
-      !/\b(?:add|jal gaya|kharab|extra|lagao|daalo|naya)\b/i.test(normalized) &&
+    (/(?:\b(?:nahi|nai|nahin|kadu|kaadu|fix|update|change|karo|kardo|cheyyi|pettu|marchu|marchali|instead)\b|కాదు|చెయ్యి|పెట్టు|మార్చాలి)/i.test(
+      normalized,
+    ) &&
+      !/\b(?:add|jal gaya|kharab|extra|lagao|daalo|naya|veyyi)\b/i.test(normalized) &&
+      !/వెయ్యి/.test(normalized) &&
       (singleTargetFixMatch || cheyyiFixMatch) &&
       !CREATE_CUE_REGEX.test(normalized) &&
       !fullPlate)
   ) {
     const oldPrice = twoNumberFixMatch
       ? Number.parseInt(twoNumberFixMatch[1], 10)
-      : notOldNewMatch
-        ? Number.parseInt(notOldNewMatch[1], 10)
-        : insteadOfMatch
-          ? Number.parseInt(insteadOfMatch[2], 10)
-          : insteadPrefixMatch
-            ? Number.parseInt(insteadPrefixMatch[1], 10)
-            : undefined
+      : teluguTwoNumberMatch
+        ? Number.parseInt(teluguTwoNumberMatch[1], 10)
+        : notOldNewMatch
+          ? Number.parseInt(notOldNewMatch[1], 10)
+          : insteadOfMatch
+            ? Number.parseInt(insteadOfMatch[2], 10)
+            : insteadPrefixMatch
+              ? Number.parseInt(insteadPrefixMatch[1], 10)
+              : undefined
     const newPrice = twoNumberFixMatch
       ? Number.parseInt(twoNumberFixMatch[2], 10)
-      : notOldNewMatch
-        ? Number.parseInt(notOldNewMatch[2], 10)
-        : insteadOfMatch
-          ? Number.parseInt(insteadOfMatch[1], 10)
-          : insteadPrefixMatch
-            ? Number.parseInt(insteadPrefixMatch[2], 10)
-            : Number.parseInt((singleTargetFixMatch?.[1] ?? cheyyiFixMatch?.[1]) as string, 10)
+      : teluguTwoNumberMatch
+        ? Number.parseInt(teluguTwoNumberMatch[2], 10)
+        : notOldNewMatch
+          ? Number.parseInt(notOldNewMatch[2], 10)
+          : insteadOfMatch
+            ? Number.parseInt(insteadOfMatch[1], 10)
+            : insteadPrefixMatch
+              ? Number.parseInt(insteadPrefixMatch[2], 10)
+              : Number.parseInt(
+                  (singleTargetFixMatch?.[1] ??
+                    singleTargetFixMatch?.[2] ??
+                    cheyyiFixMatch?.[1] ??
+                    cheyyiFixMatch?.[2]) as string,
+                  10,
+                )
     const targetHint =
       matchedParts[0]?.part.name ??
-      (/\b(?:labour|labor)\b/i.test(normalized) ? 'labour' : undefined)
+      (/(?:\b(?:labour|labor)\b|లేబర్|పని)/i.test(normalized) ? 'labour' : undefined)
 
     if (Number.isFinite(newPrice) && newPrice >= 10 && newPrice <= 15000) {
       return {
@@ -436,7 +476,9 @@ export function parseVoiceCommand(
   const customPrice = extractSpokenPrice(trimmed)
   const customName = cleanCustomName(trimmed)
   if (
-    /\b(?:add|lagao|daalo|jodo|extra)\b/i.test(normalized) &&
+    (/(?:\b(?:add|add\s+cheyyi|veyyi|cheyyi|pettu|marchali|marchu|lagao|daalo|jodo|extra)\b|వెయ్యి|వేయండి|మార్చాలి)/i.test(
+      normalized,
+    )) &&
     customPrice !== null &&
     customPrice <= 15000 &&
     customName.length >= 2
@@ -470,6 +512,7 @@ export function parseVoiceCommand(
       ? `${customName.charAt(0).toUpperCase()}${customName.slice(1)} (Confirm?)`
       : 'Unclear voice item',
     suggestedPrice: customPrice ?? 50,
+    shouldFlagOnCard,
     clarificationPrompt: `Voice note: “${trimmed}”`,
     confidence: 'low',
     spokenReply: 'Awaz clear nahi aayi — price ya part dobara bolo?',

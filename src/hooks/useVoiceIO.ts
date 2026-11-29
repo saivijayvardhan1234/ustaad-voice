@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 export type VoiceLanguage = 'Auto' | 'Hindi' | 'Telugu' | 'English'
 
@@ -17,9 +17,13 @@ const SILENCE_SUBMIT_MS = 4500
 const EMPTY_CAPTURE_TIMEOUT_MS = 7000
 
 const WAKE_WORD_REGEX =
-  /\b(?:hey\s+ustaa?d|hello\s+ustaa?d|ustaa?d\s*ji|ustaa?d|o+staa?d|boss)\b/i
+  /(?:\b(?:hey\s+ustaa?d|hello\s+ustaa?d|ustaa?d\s*ji|ustaa?d|o+staa?d|boss)\b|ఉస్తాద్\s*జీ|ఉస్తాద్జి|ఉస్తాద్)/i
 
 const INSTANT_SUBMIT_REGEX = /\s+(?:ok\s+done|done|bas|save|send|bhejo)[.!?…]*$/i
+
+const subscribeNoop = () => () => {}
+const getSpeechSupportedSnapshot = () => getSpeechRecognitionCtor() !== null
+const getSpeechSupportedServerSnapshot = () => false
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string
@@ -202,7 +206,11 @@ export function useVoiceIO({
 }: UseVoiceIOOptions): UseVoiceIOResult {
   const [voicePhase, setVoicePhase] = useState<VoicePhase>('idle')
   const [handsFreeEnabled, setHandsFreeEnabled] = useState(false)
-  const [isSupported, setIsSupported] = useState(true)
+  const isSupported = useSyncExternalStore(
+    subscribeNoop,
+    getSpeechSupportedSnapshot,
+    getSpeechSupportedServerSnapshot,
+  )
   const [interimTranscript, setInterimTranscript] = useState('')
   const [silenceSecondsLeft, setSilenceSecondsLeft] = useState<number | null>(null)
   const [micError, setMicError] = useState<string | null>(null)
@@ -328,7 +336,6 @@ export function useVoiceIO({
     (targetPhase: 'standby' | 'capturing') => {
       const Ctor = getSpeechRecognitionCtor()
       if (!Ctor) {
-        setIsSupported(false)
         setMicError('Web Speech API unsupported in this browser — use Wispr Flow or type below.')
         setHandsFreeEnabled(false)
         handsFreeRef.current = false
@@ -517,7 +524,6 @@ export function useVoiceIO({
 
   useEffect(() => {
     unmountedRef.current = false
-    setIsSupported(getSpeechRecognitionCtor() !== null)
     return () => {
       unmountedRef.current = true
       clearTimers()
