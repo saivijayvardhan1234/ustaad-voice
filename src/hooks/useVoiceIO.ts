@@ -105,6 +105,7 @@ export interface UseVoiceIOResult {
   toggleListening: () => void
   toggleHandsFree: () => void
   toggleVoiceMode: () => VoiceMode
+  setVoiceModeExplicit: (mode: VoiceMode) => void
   speak: (text: string, langOverride?: string) => void
 }
 
@@ -1061,17 +1062,24 @@ export function useVoiceIO({
     return nextValue
   }, [resumeStandbyAfterTts])
 
+  const setVoiceModeExplicit = useCallback(
+    (nextMode: VoiceMode) => {
+      voiceModeRef.current = nextMode
+      setVoiceMode(nextMode)
+      unlockedRef.current = true
+      setNeedsGestureUnlock(false)
+      if (handsFreeRef.current && phaseRef.current === 'idle' && !fatalErrorRef.current) {
+        startRecognitionSession('standby')
+      }
+    },
+    [startRecognitionSession],
+  )
+
   const toggleVoiceMode = useCallback(() => {
     const nextMode: VoiceMode = voiceModeRef.current === 'wake' ? 'direct' : 'wake'
-    voiceModeRef.current = nextMode
-    setVoiceMode(nextMode)
-    unlockedRef.current = true
-    setNeedsGestureUnlock(false)
-    if (handsFreeRef.current && phaseRef.current === 'idle' && !fatalErrorRef.current) {
-      startRecognitionSession('standby')
-    }
+    setVoiceModeExplicit(nextMode)
     return nextMode
-  }, [startRecognitionSession])
+  }, [setVoiceModeExplicit])
 
   return {
     isListening: voicePhase === 'capturing',
@@ -1096,6 +1104,7 @@ export function useVoiceIO({
     toggleListening,
     toggleHandsFree,
     toggleVoiceMode,
+    setVoiceModeExplicit,
     speak,
   }
 }

@@ -302,3 +302,11 @@
   .voice-confirm-bar.with-tray{bottom:288px}
   .toast{bottom:156px}
 }
+
+/* Chunk 7: Live WhatsApp Feed badge, masthead feed link & waiting relay box */
+.masthead-subactions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.live-feed-pill{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:12px;border:1px solid #355f44;background:#193524;color:#d6f5df;font:700 8px var(--mono);text-decoration:none;white-space:nowrap;transition:background .15s ease,transform .15s ease}
+.live-feed-pill:hover{background:#234d34;transform:translateY(-1px)}
+.wa-incoming-pill{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:14px;border:1px solid #1f6b43;background:#dcf7e4;color:#124d2d;font:700 9px var(--mono);white-space:nowrap}
+.waiting-relay-box{text-align:center;align-items:center;gap:10px;padding:28px 22px}
+.waiting-relay-box h2{margin:6px 0 4px;font-family:var(--serif);font-size:22px;color:#171817}

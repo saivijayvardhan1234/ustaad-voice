@@ -25,6 +25,12 @@ const VALID_CLOUD_INTENTS = new Set([
   'UNDO_LAST',
   'VOICE_UI_ACTION',
   'READ_SUMMARY',
+  'STOCK_ACTION',
+  'ADMIN_ACTION',
+  'RUNNER_ACTION',
+  'MEMORY_ACTION',
+  'CONFIRM_ROW_ACTION',
+  'VOICE_DOCK_ACTION',
 ])
 
 function sanitizeCloudResult(raw: unknown): ParsedVoiceResult | null {
@@ -151,9 +157,15 @@ export async function POST(request: Request) {
       'SET_DEADLINE (deadline, targetPlate?, targetCustomer?, targetModel?),',
       'NAVIGATE_TAB (tab: "floor"|"parts"|"log"|"memory"|"admin"),',
       'SELECT_BAY (ordinal?, bayIndex?, selectLast?, plate?, modelQuery?, customerQuery?, showHistory: boolean),',
-      'VOICE_UI_ACTION (uiAction: "NEXT_BAY"|"PREV_BAY"|"OPEN_PAY"|"CLOSE_MODAL"),',
+      'VOICE_UI_ACTION (uiAction: "NEXT_BAY"|"PREV_BAY"|"OPEN_PAY"|"CLOSE_MODAL"|"OPEN_LIVE_CUSTOMER"),',
       'WORKFLOW_ACTION (action: "SEND_ESTIMATE"|"APPROVE_ESTIMATE"|"MARK_PAID", plate?, targetCustomer?, targetModel?),',
       'RECALL_HISTORY (plateQuery?, targetCustomer?, targetModel?),',
+      'STOCK_ACTION (stockOp: "ADD_PART"|"UPDATE_PRICE"|"UPDATE_QTY"|"SET_STATUS"|"FILTER", partName?, price?, qty?, inStock?, filterQuery?),',
+      'ADMIN_ACTION (adminOp: "SET_UPI"|"SET_SHOP_NAME"|"SET_DEFAULT_LABOUR"|"SET_MECH_NAME"|"SET_WHATSAPP", upiId?, shopName?, defaultLabourRate?, mechName?, whatsapp?),',
+      'RUNNER_ACTION (runnerOp: "READ_LIST"|"MARK_ALL_ORDERED"|"COPY_ORDER"),',
+      'MEMORY_ACTION (memoryOp: "FILTER"|"SEARCH"|"EXPAND_RECORD"|"COLLAPSE_RECORD"|"RESET_DEMO", query?, filter?: "All Records"|"Active Bays"|"Paid Bills"|"Past Service History"),',
+      'CONFIRM_ROW_ACTION (rowOp: "CONFIRM"|"REJECT"),',
+      'VOICE_DOCK_ACTION (dockOp: "SET_LANGUAGE"|"SET_VOICE_MODE"|"SET_TTS", language?: "Auto"|"Hindi"|"Telugu"|"English", voiceMode?: "wake"|"direct", ttsEnabled?: boolean),',
       'UNDO_LAST, READ_SUMMARY (scope: "ACTIVE_BILL"|"DAILY_KHATA").',
       'Include confidence ("high"|"medium"), summary (short label), spokenReply (short Hinglish reply).',
     ].join(' ')

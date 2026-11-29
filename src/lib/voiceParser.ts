@@ -176,7 +176,64 @@ export type ParsedVoiceResult =
     }
   | {
       intent: 'VOICE_UI_ACTION'
-      uiAction: 'NEXT_BAY' | 'PREV_BAY' | 'OPEN_PAY' | 'CLOSE_MODAL'
+      uiAction: 'NEXT_BAY' | 'PREV_BAY' | 'OPEN_PAY' | 'CLOSE_MODAL' | 'OPEN_LIVE_CUSTOMER'
+      confidence: 'high'
+      spokenReply: string
+      summary: string
+    }
+  | {
+      intent: 'STOCK_ACTION'
+      stockOp: 'ADD_PART' | 'UPDATE_PRICE' | 'UPDATE_QTY' | 'SET_STATUS' | 'FILTER'
+      partName?: string
+      price?: number
+      qty?: number
+      inStock?: boolean
+      filterQuery?: string
+      confidence: 'high' | 'medium'
+      spokenReply: string
+      summary: string
+    }
+  | {
+      intent: 'ADMIN_ACTION'
+      adminOp: 'SET_UPI' | 'SET_SHOP_NAME' | 'SET_DEFAULT_LABOUR' | 'SET_MECH_NAME' | 'SET_WHATSAPP'
+      upiId?: string
+      shopName?: string
+      defaultLabourRate?: number
+      mechName?: string
+      whatsapp?: string
+      confidence: 'high'
+      spokenReply: string
+      summary: string
+    }
+  | {
+      intent: 'RUNNER_ACTION'
+      runnerOp: 'READ_LIST' | 'MARK_ALL_ORDERED' | 'COPY_ORDER'
+      confidence: 'high'
+      spokenReply: string
+      summary: string
+    }
+  | {
+      intent: 'MEMORY_ACTION'
+      memoryOp: 'FILTER' | 'SEARCH' | 'EXPAND_RECORD' | 'COLLAPSE_RECORD' | 'RESET_DEMO'
+      filter?: 'All Records' | 'Active Bays' | 'Paid Bills' | 'Past Service History'
+      query?: string
+      confidence: 'high'
+      spokenReply: string
+      summary: string
+    }
+  | {
+      intent: 'CONFIRM_ROW_ACTION'
+      rowOp: 'CONFIRM' | 'REJECT'
+      confidence: 'high'
+      spokenReply: string
+      summary: string
+    }
+  | {
+      intent: 'VOICE_DOCK_ACTION'
+      dockOp: 'SET_LANGUAGE' | 'SET_VOICE_MODE' | 'SET_TTS'
+      language?: 'Auto' | 'Hindi' | 'Telugu' | 'English'
+      voiceMode?: 'wake' | 'direct'
+      ttsEnabled?: boolean
       confidence: 'high'
       spokenReply: string
       summary: string
@@ -545,6 +602,223 @@ export function parseVoiceCommand(
     !CREATE_CUE_REGEX.test(normalized) &&
     matchedParts.length === 0
   ) {
+    // Voice Dock Controls (Language / Wake vs Direct Mode / TTS Mute)
+    const langMatch = trimmed.match(
+      /^(?:switch\s+to\s+|set\s+language\s*(?:to\s+)?|use\s+)?(hindi|telugu|english|auto)\s*(?:mode|language|bhasha|mein|me)?(?:\s*(?:on\s+karo|on|karo|lagao|set\s+karo|chalu|enable))?[.!?…]*$/i,
+    )
+    if (
+      langMatch &&
+      /\b(?:mode|switch|language|bhasha|hindi|telugu|english|auto)\b/i.test(trimmed) &&
+      (/\b(?:mode|switch|language|bhasha|enable|on\s+karo|set\s+karo)\b/i.test(trimmed) ||
+        langMatch[0].toLowerCase().startsWith('switch'))
+    ) {
+      const langRaw = langMatch[1].toLowerCase()
+      const nextLang = (langRaw.charAt(0).toUpperCase() + langRaw.slice(1)) as
+        | 'Auto'
+        | 'Hindi'
+        | 'Telugu'
+        | 'English'
+      return {
+        intent: 'VOICE_DOCK_ACTION',
+        dockOp: 'SET_LANGUAGE',
+        language: nextLang,
+        confidence: 'high',
+        spokenReply: `Voice language ${nextLang} mode par set kar diya.`,
+        summary: `Voice language → ${nextLang}`,
+      }
+    }
+
+    if (/\b(?:direct\s+mode(?:\s+on|\s+chalu|\s+karo)?|no\s+wake\s+word\s+mode|switch\s+to\s+direct)\b/i.test(normalized)) {
+      return {
+        intent: 'VOICE_DOCK_ACTION',
+        dockOp: 'SET_VOICE_MODE',
+        voiceMode: 'direct',
+        confidence: 'high',
+        spokenReply: 'Direct voice mode chalu ho gaya.',
+        summary: 'Voice mode → Direct',
+      }
+    }
+    if (/\b(?:wake(?:\s+word)?\s+mode(?:\s+on|\s+chalu|\s+karo)?|ustaa?d\s+mode|switch\s+to\s+wake)\b/i.test(normalized)) {
+      return {
+        intent: 'VOICE_DOCK_ACTION',
+        dockOp: 'SET_VOICE_MODE',
+        voiceMode: 'wake',
+        confidence: 'high',
+        spokenReply: 'Wake word mode Ustaad par set kar diya.',
+        summary: 'Voice mode → Wake (Ustaad)',
+      }
+    }
+    if (/\b(?:mute\s+voice|mute\s+tts|chup\s+raho|silent\s+mode|voice\s+band(?:\s+karo)?|stop\s+speaking)\b/i.test(normalized)) {
+      return {
+        intent: 'VOICE_DOCK_ACTION',
+        dockOp: 'SET_TTS',
+        ttsEnabled: false,
+        confidence: 'high',
+        spokenReply: 'Voice replies muted.',
+        summary: 'TTS → Muted',
+      }
+    }
+    if (/\b(?:unmute\s+voice|unmute\s+tts|bolna\s+chalu(?:\s+karo)?|voice\s+on(?:\s+karo)?)\b/i.test(normalized)) {
+      return {
+        intent: 'VOICE_DOCK_ACTION',
+        dockOp: 'SET_TTS',
+        ttsEnabled: true,
+        confidence: 'high',
+        spokenReply: 'Voice replies unmuted.',
+        summary: 'TTS → Unmuted',
+      }
+    }
+
+    // Confirm / Reject uncertain line-item row
+    if (/\b(?:confirm\s+price|price\s+confirm(?:\s+karo)?|confirm\s+uncertain(?:\s+item)?|uncertain\s+(?:row|item)\s+confirm(?:\s+karo)?)\b/i.test(normalized)) {
+      return {
+        intent: 'CONFIRM_ROW_ACTION',
+        rowOp: 'CONFIRM',
+        confidence: 'high',
+        spokenReply: 'Uncertain item price confirm kar diya.',
+        summary: 'Confirm uncertain row',
+      }
+    }
+    if (/\b(?:reject\s+uncertain(?:\s+item)?|confirm\s+item\s+hata\s+do|uncertain\s+(?:row|item)\s+hata\s+do|remove\s+uncertain(?:\s+item)?)\b/i.test(normalized)) {
+      return {
+        intent: 'CONFIRM_ROW_ACTION',
+        rowOp: 'REJECT',
+        confidence: 'high',
+        spokenReply: 'Uncertain item hata diya.',
+        summary: 'Remove uncertain row',
+      }
+    }
+
+    // Parts Runner Actions
+    if (/\b(?:parts\s+list\s+padho|read\s+parts\s+runner|kya\s+kya\s+mangwana\s+hai|parts\s+runner\s+(?:padho|read|batao|list)|kitne\s+parts\s+mangwane)\b/i.test(normalized)) {
+      return {
+        intent: 'RUNNER_ACTION',
+        runnerOp: 'READ_LIST',
+        confidence: 'high',
+        spokenReply: 'Parts runner list padh raha hoon.',
+        summary: 'Read Parts Runner list',
+      }
+    }
+    if (/\b(?:all\s+parts\s+ordered|mark\s+all\s+ordered|sab\s+parts\s+mangwa\s+liye|parts\s+aa\s+gaye|sab\s+order\s+ho\s+gaya)\b/i.test(normalized)) {
+      return {
+        intent: 'RUNNER_ACTION',
+        runnerOp: 'MARK_ALL_ORDERED',
+        confidence: 'high',
+        spokenReply: 'Sab parts ordered mark kar diye aur stock sync ho gaya.',
+        summary: 'Mark all parts ordered',
+      }
+    }
+    if (/\b(?:shop\s+order\s+copy(?:\s+karo)?|copy\s+(?:parts|shop)\s+order|parts\s+order\s+bhejo|shop\s+whatsapp\s+order)\b/i.test(normalized)) {
+      return {
+        intent: 'RUNNER_ACTION',
+        runnerOp: 'COPY_ORDER',
+        confidence: 'high',
+        spokenReply: 'Shop parts order copy kar diya.',
+        summary: 'Copy Parts Runner order',
+      }
+    }
+
+    // Garage Memory Actions
+    if (/\b(?:reset\s+demo(?:\s+karo)?|demo\s+reset(?:\s+karo)?|reset\s+workshop)\b/i.test(normalized)) {
+      return {
+        intent: 'MEMORY_ACTION',
+        memoryOp: 'RESET_DEMO',
+        confidence: 'high',
+        spokenReply: 'Confirm demo reset — say Haan or Cancel.',
+        summary: 'Reset Demo (Confirmation)',
+      }
+    }
+    if (/\b(?:full\s+history\s+(?:expand|kholo)|expand\s+history|expand\s+full\s+record)\b/i.test(normalized)) {
+      return {
+        intent: 'MEMORY_ACTION',
+        memoryOp: 'EXPAND_RECORD',
+        confidence: 'high',
+        spokenReply: 'Full history record khol diya.',
+        summary: 'Expand memory record',
+      }
+    }
+    if (/\b(?:full\s+record\s+band(?:\s+karo)?|collapse\s+history|hide\s+full\s+record|history\s+chhupao)\b/i.test(normalized)) {
+      return {
+        intent: 'MEMORY_ACTION',
+        memoryOp: 'COLLAPSE_RECORD',
+        confidence: 'high',
+        spokenReply: 'Full record band kar diya.',
+        summary: 'Collapse memory record',
+      }
+    }
+    if (/\bpaid\s+bills?\s+(?:dikhao|kholo|show|torisu|filter)\b/i.test(normalized)) {
+      return {
+        intent: 'MEMORY_ACTION',
+        memoryOp: 'FILTER',
+        filter: 'Paid Bills',
+        confidence: 'high',
+        spokenReply: 'Paid bills dikh rahe hain.',
+        summary: 'Memory filter → Paid Bills',
+      }
+    }
+    if (/\bactive\s+bays?\s+(?:dikhao|kholo|show|filter)\b/i.test(normalized)) {
+      return {
+        intent: 'MEMORY_ACTION',
+        memoryOp: 'FILTER',
+        filter: 'Active Bays',
+        confidence: 'high',
+        spokenReply: 'Active bays filter kar diya.',
+        summary: 'Memory filter → Active Bays',
+      }
+    }
+    if (/\bpast\s+service\s+history\s+(?:dikhao|kholo|show|filter)\b/i.test(normalized)) {
+      return {
+        intent: 'MEMORY_ACTION',
+        memoryOp: 'FILTER',
+        filter: 'Past Service History',
+        confidence: 'high',
+        spokenReply: 'Past service history dikh rahi hai.',
+        summary: 'Memory filter → Past Service History',
+      }
+    }
+    if (/\ball\s+records?\s+(?:dikhao|kholo|show|filter)\b/i.test(normalized)) {
+      return {
+        intent: 'MEMORY_ACTION',
+        memoryOp: 'FILTER',
+        filter: 'All Records',
+        confidence: 'high',
+        spokenReply: 'All records khol diye.',
+        summary: 'Memory filter → All Records',
+      }
+    }
+    const memSearchMatch = trimmed.match(
+      /(?:\b(?:memory|vault)\s+(?:mein|me|for)?\s*([A-Za-z0-9\s]{2,26}?)\s*(?:search|dhundho|find|dikhao)?\b|\bsearch\s+(?:memory\s+(?:for\s+)?)?([A-Za-z0-9\s]{2,26}))[.!?…]*$/i,
+    )
+    if (memSearchMatch && /\b(?:search|dhundho|find|memory|vault)\b/i.test(trimmed)) {
+      const rawQ = (memSearchMatch[1] ?? memSearchMatch[2] ?? '')
+        .replace(/\b(?:search|dhundho|find|dikhao|karo|mein|me|for|memory|vault)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+      if (rawQ.length >= 2) {
+        return {
+          intent: 'MEMORY_ACTION',
+          memoryOp: 'SEARCH',
+          query: rawQ,
+          confidence: 'high',
+          spokenReply: `Garage memory mein ${rawQ} search kar raha hoon.`,
+          summary: `Memory search: ${rawQ}`,
+        }
+      }
+    }
+
+    if (
+      /\b(?:open\s+live\s+(?:customer|whatsapp)?\s*(?:link|feed|screen)|live\s+(?:customer|whatsapp)?\s*(?:link|feed|screen)\s*(?:kholo|open|dikhao|show|karo)?|customer\s+(?:screen|feed|link)\s+kholo)\b/i.test(
+        normalized,
+      )
+    ) {
+      return {
+        intent: 'VOICE_UI_ACTION',
+        uiAction: 'OPEN_LIVE_CUSTOMER',
+        confidence: 'high',
+        spokenReply: 'Opening Live Customer Screen.',
+        summary: 'Open Live Customer Portal',
+      }
+    }
     if (/\b(?:next\s+bay|agla\s+(?:bike|bay|card)|next\s+bike|agla)\b/i.test(normalized)) {
       return {
         intent: 'VOICE_UI_ACTION',
@@ -579,6 +853,245 @@ export function parseVoiceCommand(
         confidence: 'high',
         spokenReply: 'Returning to Workshop Floor.',
         summary: 'Close modal / back to floor',
+      }
+    }
+  }
+
+  // 0-admin. Admin Settings Commands (explicit prefixes only — never collides with job cards)
+  if (
+    /\b(?:upi(?:\s+id)?|vpa)\b/i.test(trimmed) &&
+    !/\b(?:done|se\b|bhej|scan|qr|dikhao|paid)\b/i.test(trimmed)
+  ) {
+    const upiBody = trimmed
+      .replace(/.*\b(?:upi(?:\s+id)?|vpa)\b/i, '')
+      .replace(/\b(?:is|hai|ko|to|as|set\s+karo|change\s+to|update\s+to|rakho|karo|set)\b/gi, ' ')
+      .replace(/\s+at\s+(?:the\s+rate(?:\s+of)?\s+)?/gi, '@')
+      .replace(/\s+dot\s+/gi, '.')
+      .replace(/\s+/g, '')
+      .replace(/[.!?…]+$/, '')
+      .toLowerCase()
+    if (/^[a-z0-9._-]+@[a-z0-9.-]+$/i.test(upiBody)) {
+      return {
+        intent: 'ADMIN_ACTION',
+        adminOp: 'SET_UPI',
+        upiId: upiBody,
+        confidence: 'high',
+        spokenReply: `Admin UPI ID ${upiBody} par update ho gaya.`,
+        summary: `Admin UPI → ${upiBody}`,
+      }
+    }
+  }
+
+  const defaultLabourMatch = normalized.match(
+    /\bdefault\s+labou?r(?:\s+rate)?\s*(?:is|hai|ko|to|set\s+to|=)?\s*(\d{2,4})\b/i,
+  )
+  if (defaultLabourMatch) {
+    const rate = Number.parseInt(defaultLabourMatch[1], 10)
+    if (Number.isFinite(rate) && rate >= 50 && rate <= 5000) {
+      return {
+        intent: 'ADMIN_ACTION',
+        adminOp: 'SET_DEFAULT_LABOUR',
+        defaultLabourRate: rate,
+        confidence: 'high',
+        spokenReply: `Default labour rate ₹${rate} par set kar diya.`,
+        summary: `Default Labour → ₹${rate}`,
+      }
+    }
+  }
+
+  const shopNameMatch = trimmed.match(
+    /(?:\b(?:shop(?:\s+ka)?\s+name|shop\s+naam|garage(?:\s+ka)?\s+naam|garage\s+name)\b(?:\s+(?:is|hai|rakho|set(?:\s+karo)?|karo|to))?\s*[:=-]?\s*)([A-Za-z0-9][A-Za-z0-9\s&'-]{1,40}?)(?=\s*(?:\b(?:rakho|set\s+karo|karo|set|hai|is)\b|[,.!?]|$))/i,
+  )
+  if (shopNameMatch?.[1]) {
+    const cleanShop = shopNameMatch[1]
+      .replace(/\b(?:is|hai|rakho|set|karo|to)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (cleanShop.length >= 2) {
+      return {
+        intent: 'ADMIN_ACTION',
+        adminOp: 'SET_SHOP_NAME',
+        shopName: cleanShop,
+        confidence: 'high',
+        spokenReply: `Shop name ${cleanShop} save kar diya.`,
+        summary: `Shop Name → ${cleanShop}`,
+      }
+    }
+  }
+
+  const mechNameMatch = trimmed.match(
+    /(?:\b(?:mechanic(?:\s+ka)?\s+naam|mechanic\s+name)\b(?:\s+(?:is|hai|rakho|set(?:\s+karo)?|karo|to))?\s*[:=-]?\s*)([A-Za-z][A-Za-z\s]{1,32}?)(?=\s*(?:\b(?:rakho|set\s+karo|karo|set|hai|is)\b|[,.!?]|$))/i,
+  )
+  if (mechNameMatch?.[1]) {
+    const cleanMech = mechNameMatch[1]
+      .replace(/\b(?:is|hai|rakho|set|karo|to)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (cleanMech.length >= 2) {
+      return {
+        intent: 'ADMIN_ACTION',
+        adminOp: 'SET_MECH_NAME',
+        mechName: cleanMech,
+        confidence: 'high',
+        spokenReply: `Mechanic name ${cleanMech} save kar diya.`,
+        summary: `Mechanic → ${cleanMech}`,
+      }
+    }
+  }
+
+  const shopWhatsappMatch = trimmed.match(
+    /\b(?:shop|garage|my|admin)\s+whatsapp(?:\s+(?:number|no))?.*?(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5}|[6-9]\d{9})\b/i,
+  )
+  if (shopWhatsappMatch?.[1]) {
+    const digits = shopWhatsappMatch[1].replace(/\D/g, '')
+    if (digits.length === 10) {
+      return {
+        intent: 'ADMIN_ACTION',
+        adminOp: 'SET_WHATSAPP',
+        whatsapp: digits,
+        confidence: 'high',
+        spokenReply: `Shop WhatsApp ${digits} save kar diya.`,
+        summary: `Shop WhatsApp → ${digits}`,
+      }
+    }
+  }
+
+  // 0-stock. Voice-Controlled Stock Inventory CRUD (strictly requires explicit stock/qty/out-of-stock/in-stock cue)
+  if (
+    /\b(?:stock|inventory|qty|quantity|out\s+of\s+stock|in\s+stock|naya\s+stock|new\s+stock|new\s+part)\b/i.test(
+      normalized,
+    ) &&
+    !/\b(?:mangwa\w*|parts\s+runner|order\s+karo|dukhan\s+se|shop\s+se)\b/i.test(normalized)
+  ) {
+    const isAddNewStock =
+      /\b(?:add\s+new\s+stock|naya\s+(?:part|stock)|new\s+stock|new\s+part(?:\s+in\s+stock)?|stock\s+mein\s+add)\b/i.test(
+        normalized,
+      )
+    const qtyMatch = normalized.match(/\b(?:qty|quantity)\s*(?:is|of|to|set|:)?\s*(\d{1,2})\b/i)
+    const qtyNum = qtyMatch ? Number.parseInt(qtyMatch[1], 10) : undefined
+
+    if (isAddNewStock) {
+      const strippedForPrice = normalized
+        .replace(/\b(?:qty|quantity)\s*(?:is|of|to|set|:)?\s*\d{1,2}\b/gi, ' ')
+      const explicitNumMatch = strippedForPrice.match(/\b(\d{2,5})\b/)
+      const explicitNum = explicitNumMatch ? Number.parseInt(explicitNumMatch[1], 10) : null
+      const safeExplicit =
+        explicitNum && explicitNum >= 10 && explicitNum <= 25000 ? explicitNum : null
+      const priceNum =
+        extractSpokenPrice(strippedForPrice) ?? safeExplicit ?? matchedParts[0]?.price ?? 250
+      const cleanedPart = strippedForPrice
+        .replace(
+          /\b(?:add\s+new\s+stock|naya\s+part|naya\s+stock|new\s+stock|new\s+part|stock\s+mein\s+add|stock|inventory|in\s+stock|add\s+karo|add|karo|rakho|rupees|rupaye|rs\.?|₹|set)\b/gi,
+          ' ',
+        )
+        .replace(/\d+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+      const partName = cleanedPart
+        ? cleanedPart
+            .split(/\s+/)
+            .map((w) => `${w.charAt(0).toUpperCase()}${w.slice(1)}`)
+            .join(' ')
+        : 'Custom Stock Part'
+      const safeQty = qtyNum ?? 2
+      return {
+        intent: 'STOCK_ACTION',
+        stockOp: 'ADD_PART',
+        partName,
+        price: priceNum,
+        qty: safeQty,
+        confidence: 'high',
+        spokenReply: `${partName} ₹${priceNum} qty ${safeQty} stock mein add kar diya.`,
+        summary: `Add Stock: ${partName} · ₹${priceNum} (Qty ${safeQty})`,
+      }
+    }
+
+    if (
+      /\b(?:out\s+of\s+stock\s+parts|out\s+stock|all\s+stock|stock\s+filter|filter\s+stock|(?:pulsar|activa|apache|splendor|jupiter)\s+stock)\b/i.test(
+        normalized,
+      ) ||
+      (/\b(?:dikhao|show|torisu)\b/i.test(normalized) && !/\b(?:in\s+stock|out\s+of\s+stock)\b/i.test(normalized))
+    ) {
+      let filterQuery = ''
+      if (/\bout\s*(?:of\s*)?stock\b/i.test(normalized)) {
+        filterQuery = 'out'
+      } else if (/\bpulsar\b/i.test(normalized)) {
+        filterQuery = 'Pulsar'
+      } else if (/\bactiva\b/i.test(normalized)) {
+        filterQuery = 'Activa'
+      } else if (/\bapache\b/i.test(normalized)) {
+        filterQuery = 'Apache'
+      } else if (/\bsplendor\b/i.test(normalized)) {
+        filterQuery = 'Splendor'
+      } else if (/\bjupiter\b/i.test(normalized)) {
+        filterQuery = 'Jupiter'
+      }
+      return {
+        intent: 'STOCK_ACTION',
+        stockOp: 'FILTER',
+        filterQuery,
+        confidence: 'high',
+        spokenReply: `Stock table ${filterQuery || 'All Parts'} par filter kar diya.`,
+        summary: `Stock filter → ${filterQuery || 'All Parts'}`,
+      }
+    }
+
+    const extractStockPartName = () => {
+      if (matchedParts[0]) return matchedParts[0].part.name
+      const cleaned = normalized
+        .replace(/\b(?:qty|quantity)\s*(?:is|of|to|set|:)?\s*\d{1,2}\b/gi, ' ')
+        .replace(
+          /\b(?:stock\s+mein|in\s+stock|out\s+of\s+stock|stock\s+aa\s+gaya|stock\s+khatam|stock\s+nahi|stock|inventory|price|rate|ka|ki|ke|mein|set|mark|karo|to|is|rupees|rupaye|rs\.?|₹)\b/gi,
+          ' ',
+        )
+        .replace(/\d+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+      return cleaned
+        ? cleaned
+            .split(/\s+/)
+            .map((w) => `${w.charAt(0).toUpperCase()}${w.slice(1)}`)
+            .join(' ')
+        : undefined
+    }
+
+    const stockPartName = extractStockPartName()
+
+    if (/\b(?:out\s+of\s+stock|in\s+stock|stock\s+aa\s+gaya|stock\s+khatam|stock\s+nahi)\b/i.test(normalized)) {
+      const nextInStock = /\b(?:in\s+stock|stock\s+aa\s+gaya)\b/i.test(normalized)
+      return {
+        intent: 'STOCK_ACTION',
+        stockOp: 'SET_STATUS',
+        partName: stockPartName,
+        inStock: nextInStock,
+        confidence: stockPartName ? 'high' : 'medium',
+        spokenReply: `${stockPartName ?? 'Stock item'} ${nextInStock ? 'In Stock' : 'Out of Stock'} mark kar diya.`,
+        summary: `Stock ${nextInStock ? 'In' : 'Out'}: ${stockPartName ?? 'Item'}`,
+      }
+    }
+
+    if (qtyNum !== undefined && Number.isFinite(qtyNum)) {
+      return {
+        intent: 'STOCK_ACTION',
+        stockOp: 'UPDATE_QTY',
+        partName: stockPartName,
+        qty: Math.max(0, Math.min(99, qtyNum)),
+        confidence: stockPartName ? 'high' : 'medium',
+        spokenReply: `${stockPartName ?? 'Stock'} quantity ${qtyNum} set kar di.`,
+        summary: `Stock Qty: ${stockPartName ?? 'Item'} → ${qtyNum}`,
+      }
+    }
+
+    const stockPrice = extractSpokenPrice(normalized) ?? matchedParts[0]?.price
+    if (stockPrice !== undefined && stockPartName) {
+      return {
+        intent: 'STOCK_ACTION',
+        stockOp: 'UPDATE_PRICE',
+        partName: stockPartName,
+        price: stockPrice,
+        confidence: 'high',
+        spokenReply: `Stock mein ${stockPartName} ka price ₹${stockPrice} kar diya.`,
+        summary: `Stock Price: ${stockPartName} → ₹${stockPrice}`,
       }
     }
   }
