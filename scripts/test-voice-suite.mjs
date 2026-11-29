@@ -675,6 +675,16 @@ const tests = [
   },
   {
     group: 'Chrome ASR Regressions',
+    name: 'UPI Upadi variant + Suzuki Access guard: "Upadi Vijay at ok access set karo"',
+    input: 'Upadi Vijay at ok access set karo',
+    check: (cmds) => {
+      assert.equal(cmds[0]?.intent, 'ADMIN_ACTION')
+      assert.equal(cmds[0].adminOp, 'SET_UPI')
+      assert.equal(cmds[0].upiId, 'vijay@okaxis')
+    },
+  },
+  {
+    group: 'Chrome ASR Regressions',
     name: 'Stock add ASR variant: "and new stock alloy room 1200 cutie three"',
     input: 'and new stock alloy room 1200 cutie three',
     check: (cmds) => {

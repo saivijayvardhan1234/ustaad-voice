@@ -948,23 +948,51 @@ export function parseVoiceCommand(
     }
   }
 
-  // 0-admin. Admin Settings Commands (explicit prefixes only — never collides with job cards)
+  // 0-admin. Admin Settings Commands (explicit prefixes or spoken Indian UPI handles — never collides with job cards)
+  const spokenUpiDomainPattern =
+    '(?:ok\\s*access|ok\\s*axis|ok\\s*icici|ok\\s*hdfc(?:\\s*bank)?|ok\\s*sbi|y\\s*b\\s*l|i\\s*b\\s*l|a\\s*x\\s*l|pay\\s*tm|upi)'
+  const hasExplicitUpiPrefix = /\b(?:upadi|upad|you\s*pay|up[ia]i?|u\.?\s*p\.?\s*i\.?|vpa)(?:\s+id)?\b/i.test(
+    trimmed,
+  )
+  const spokenUpiHandleMatch = trimmed.match(
+    new RegExp(
+      `([a-z0-9._-]+(?:\\s+[a-z0-9._-]+){0,2})\\s+(?:at(?:\\s+the\\s+rate(?:\\s+of)?)?|@)\\s*(${spokenUpiDomainPattern})\\b`,
+      'i',
+    ),
+  )
+  const directEmailUpiMatch = trimmed.match(/\b([a-z0-9._-]+@[a-z0-9.-]+)\b/i)
+  const hasSetVerbForUpi = /\b(?:set|change|update|karo|rakho|cheyyi|madu)\b/i.test(trimmed)
+
   if (
-    /\b(?:up[ia]i?|u\.?\s*p\.?\s*i\.?|vpa)(?:\s+id)?\b/i.test(trimmed) &&
+    (hasExplicitUpiPrefix || ((spokenUpiHandleMatch || directEmailUpiMatch) && hasSetVerbForUpi)) &&
     !/\b(?:done|se\b|bhej|scan|qr|dikhao|paid)\b/i.test(trimmed)
   ) {
-    const rawUpi = trimmed
-      .replace(/.*\b(?:up[ia]i?|u\.?\s*p\.?\s*i\.?|vpa)(?:\s+id)?\b/i, '')
-      .replace(/\b(?:is|hai|ko|to|as|set\s+karo|change\s+to|update\s+to|rakho|karo|set)\b/gi, ' ')
-      .replace(/\s+(?:at\s+the\s+rate(?:\s+of)?|at)\s+/gi, '@')
-      .replace(/\s+dot\s+/gi, '.')
-      .replace(/[.!?…]+$/, '')
-      .trim()
-    const [rawLocal = '', ...rawRest] = rawUpi.split('@')
-    const upiBody =
-      rawRest.length > 0
-        ? `${rawLocal.replace(/\s+/g, '').toLowerCase()}@${normalizeUpiDomainHandle(rawRest.join('@'))}`
-        : ''
+    let upiBody = ''
+    if (hasExplicitUpiPrefix) {
+      const rawUpi = trimmed
+        .replace(/.*\b(?:upadi|upad|you\s*pay|up[ia]i?|u\.?\s*p\.?\s*i\.?|vpa)(?:\s+id)?\b/i, '')
+        .replace(/\b(?:is|hai|ko|to|as|set\s+karo|change\s+to|update\s+to|rakho|karo|cheyyi|madu|set)\b/gi, ' ')
+        .replace(/\s+(?:at\s+the\s+rate(?:\s+of)?|at)\s+/gi, '@')
+        .replace(/\s+dot\s+/gi, '.')
+        .replace(/[.!?…]+$/, '')
+        .trim()
+      const [rawLocal = '', ...rawRest] = rawUpi.split('@')
+      upiBody =
+        rawRest.length > 0
+          ? `${rawLocal.replace(/\s+/g, '').toLowerCase()}@${normalizeUpiDomainHandle(rawRest.join('@'))}`
+          : ''
+    } else if (directEmailUpiMatch?.[1]) {
+      upiBody = directEmailUpiMatch[1].toLowerCase()
+    } else if (spokenUpiHandleMatch) {
+      const rawLocal = spokenUpiHandleMatch[1]
+        .replace(/.*\b(?:is|hai|ko|to|as|set|change|update)\b/i, '')
+        .replace(/\s+/g, '')
+        .toLowerCase()
+      const domain = normalizeUpiDomainHandle(spokenUpiHandleMatch[2])
+      if (rawLocal && domain) {
+        upiBody = `${rawLocal}@${domain}`
+      }
+    }
     if (/^[a-z0-9._-]+@[a-z0-9.-]+$/i.test(upiBody)) {
       return {
         intent: 'ADMIN_ACTION',
