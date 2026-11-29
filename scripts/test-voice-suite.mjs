@@ -715,6 +715,48 @@ const tests = [
       assert.equal(cmds[0].targetCustomer, 'Priya Nair')
     },
   },
+  {
+    group: 'Chrome ASR Regressions',
+    name: 'UPI upaid ASR prefix: "upaid Vijay at ok access set karo"',
+    input: 'upaid Vijay at ok access set karo',
+    check: (cmds) => {
+      assert.equal(cmds[0]?.intent, 'ADMIN_ACTION')
+      assert.equal(cmds[0].adminOp, 'SET_UPI')
+      assert.equal(cmds[0].upiId, 'vijay@okaxis')
+    },
+  },
+  {
+    group: 'Chrome ASR Regressions',
+    name: 'Khata ASR Qatar variant: "Qatar download karo"',
+    input: 'Qatar download karo',
+    check: (cmds) => {
+      assert.equal(cmds[0]?.intent, 'VOICE_UI_ACTION')
+      assert.equal(cmds[0].uiAction, 'EXPORT_KHATA')
+    },
+  },
+  {
+    group: 'Chrome ASR Regressions',
+    name: 'Stock out-of-stop ASR variant: "clutch plate out of stop karo"',
+    input: 'clutch plate out of stop karo',
+    check: (cmds) => {
+      assert.equal(cmds[0]?.intent, 'STOCK_ACTION')
+      assert.equal(cmds[0].stockOp, 'SET_STATUS')
+      assert.equal(cmds[0].partName, 'Clutch Plate Kit')
+      assert.equal(cmds[0].inStock, false)
+    },
+  },
+  {
+    group: 'Chrome ASR Regressions',
+    name: 'Brake shoe ASR break Shu variant: "Priya ki Activa ka break Shu 750 karo"',
+    input: 'Priya ki Activa ka break Shu 750 karo',
+    check: (cmds) => {
+      assert.equal(cmds[0]?.intent, 'UPDATE_PRICE')
+      assert.equal(cmds[0].newPrice, 750)
+      assert.equal(cmds[0].targetHint, 'Rear Brake Shoe')
+      assert.equal(cmds[0].targetCustomer, 'Priya Nair')
+      assert.match(cmds[0].targetModel ?? '', /Activa/i)
+    },
+  },
 ]
 
 let passed = 0

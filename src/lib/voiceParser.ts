@@ -898,7 +898,7 @@ export function parseVoiceCommand(
       }
     }
     if (
-      /\b(?:(?:khata|kata|katha|khatta|khatha|account|ledger|report|csv)\s+(?:download|export|nikalo|save)(?:\s+karo)?|(?:download|export|nikalo|save)\s+(?:the\s+)?(?:khata|kata|katha|khatta|khatha|account|ledger|report|csv)(?:\s+karo)?)\b/i.test(
+      /\b(?:(?:khata|kata|katha|khatta|khatha|qatar|katar|account|ledger|report|csv)\s+(?:download|export|nikalo|save)(?:\s+karo)?|(?:download|export|nikalo|save)\s+(?:the\s+)?(?:khata|kata|katha|khatta|khatha|qatar|katar|account|ledger|report|csv)(?:\s+karo)?)\b/i.test(
         normalized,
       )
     ) {
@@ -951,7 +951,7 @@ export function parseVoiceCommand(
   // 0-admin. Admin Settings Commands (explicit prefixes or spoken Indian UPI handles — never collides with job cards)
   const spokenUpiDomainPattern =
     '(?:ok\\s*access|ok\\s*axis|ok\\s*icici|ok\\s*hdfc(?:\\s*bank)?|ok\\s*sbi|y\\s*b\\s*l|i\\s*b\\s*l|a\\s*x\\s*l|pay\\s*tm|upi)'
-  const hasExplicitUpiPrefix = /\b(?:upadi|upad|you\s*pay|up[ia]i?|u\.?\s*p\.?\s*i\.?|vpa)(?:\s+id)?\b/i.test(
+  const hasExplicitUpiPrefix = /\b(?:upadi|upaid|upad|you\s*pay|up[ia]i?|u\.?\s*p\.?\s*i\.?|vpa)(?:\s+id)?\b/i.test(
     trimmed,
   )
   const spokenUpiHandleMatch = trimmed.match(
@@ -970,7 +970,7 @@ export function parseVoiceCommand(
     let upiBody = ''
     if (hasExplicitUpiPrefix) {
       const rawUpi = trimmed
-        .replace(/.*\b(?:upadi|upad|you\s*pay|up[ia]i?|u\.?\s*p\.?\s*i\.?|vpa)(?:\s+id)?\b/i, '')
+        .replace(/.*\b(?:upadi|upaid|upad|you\s*pay|up[ia]i?|u\.?\s*p\.?\s*i\.?|vpa)(?:\s+id)?\b/i, '')
         .replace(/\b(?:is|hai|ko|to|as|set\s+karo|change\s+to|update\s+to|rakho|karo|cheyyi|madu|set)\b/gi, ' ')
         .replace(/\s+(?:at\s+the\s+rate(?:\s+of)?|at)\s+/gi, '@')
         .replace(/\s+dot\s+/gi, '.')
@@ -1081,7 +1081,7 @@ export function parseVoiceCommand(
 
   // 0-stock. Voice-Controlled Stock Inventory CRUD (strictly requires explicit stock/qty/out-of-stock/in-stock cue)
   if (
-    /\b(?:stock|inventory|qty|quantity|cutie|cuty|pieces?|pcs|out\s+of\s+stock|in\s+stock|naya\s+stock|new\s+stock|new\s+part)\b/i.test(
+    /\b(?:stock|inventory|qty|quantity|cutie|cuty|pieces?|pcs|out\s+of\s+(?:stock|stop)|in\s+stock|naya\s+stock|new\s+stock|new\s+part)\b/i.test(
       normalized,
     ) &&
     !/\b(?:mangwa\w*|parts\s+runner|order\s+karo|dukhan\s+se|shop\s+se)\b/i.test(normalized)
@@ -1145,7 +1145,7 @@ export function parseVoiceCommand(
       /\b(?:out\s+of\s+stock\s+parts|out\s+stock|all\s+stock|stock\s+filter|filter\s+stock|(?:pulsar|activa|apache|splendor|jupiter)\s+stock)\b/i.test(
         normalized,
       ) ||
-      (/\b(?:dikhao|show|torisu)\b/i.test(normalized) && !/\b(?:in\s+stock|out\s+of\s+stock)\b/i.test(normalized))
+      (/\b(?:dikhao|show|torisu)\b/i.test(normalized) && !/\b(?:in\s+stock|out\s+of\s+(?:stock|stop))\b/i.test(normalized))
     ) {
       let filterQuery = ''
       if (/\bout\s*(?:of\s*)?stock\b/i.test(normalized)) {
@@ -1176,7 +1176,7 @@ export function parseVoiceCommand(
       const cleaned = normalized
         .replace(qtyGlobalRegex, ' ')
         .replace(
-          /\b(?:stock\s+mein|in\s+stock|out\s+of\s+stock|stock\s+aa\s+gaya|stock\s+khatam|stock\s+nahi|stock|inventory|price|rate|ka|ki|ke|mein|set|mark|karo|to|is|rupees|rupaye|rs\.?|₹)\b/gi,
+          /\b(?:stock\s+mein|in\s+stock|out\s+of\s+(?:stock|stop)|stock\s+aa\s+gaya|stock\s+khatam|stock\s+nahi|stock|inventory|price|rate|ka|ki|ke|mein|set|mark|karo|to|is|rupees|rupaye|rs\.?|₹)\b/gi,
           ' ',
         )
         .replace(/\d+/g, ' ')
@@ -1192,7 +1192,7 @@ export function parseVoiceCommand(
 
     const stockPartName = extractStockPartName()
 
-    if (/\b(?:out\s+of\s+stock|in\s+stock|stock\s+aa\s+gaya|stock\s+khatam|stock\s+nahi)\b/i.test(normalized)) {
+    if (/\b(?:out\s+of\s+(?:stock|stop)|in\s+stock|stock\s+aa\s+gaya|stock\s+khatam|stock\s+nahi)\b/i.test(normalized)) {
       const nextInStock = /\b(?:in\s+stock|stock\s+aa\s+gaya)\b/i.test(normalized)
       return {
         intent: 'STOCK_ACTION',
