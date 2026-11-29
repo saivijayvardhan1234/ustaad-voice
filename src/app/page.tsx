@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Bike, Check, CheckCircle2, ChevronLeft, ChevronRight, CircleHelp, Clock3, Copy, ExternalLink, History, MessageCircle, Mic, Package, Phone, Plus, Radio, RotateCcw, Send, Settings, ShoppingBag, Sparkles, Trash2, Volume2, VolumeX, Wrench, X } from 'lucide-react'
+import { ArrowRight, Bike, Check, CheckCircle2, ChevronLeft, ChevronRight, CircleHelp, Clock3, Copy, Download, ExternalLink, History, MessageCircle, Mic, Package, Phone, Plus, Printer, Radio, RotateCcw, Send, Settings, ShoppingBag, Sparkles, Trash2, Volume2, VolumeX, Wrench, X } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { parseVoiceCommands, type ParsedVoiceResult } from '@/lib/voiceParser'
 import { PARTS_CATALOG, type LiveStockPartEntry } from '@/lib/partsCatalog'
@@ -9,7 +9,8 @@ import { useVoiceIO, VOICE_LANGUAGE_LOCALE, type VoiceLanguage } from '@/hooks/u
 
 type LineItem = { name: string; detail: string; price: number; category?: 'part' | 'labour'; status?: 'approval' | 'confirm'; stock?: boolean; ordered?: boolean }
 type Job = { id: string; plate: string; model: string; customer: string; customerPhone?: string; deadline?: string; initials: string; status: 'Pending Approval' | 'Draft' | 'Approved'; items: LineItem[]; km: string; color: string; visit: string; paid?: boolean; paidAt?: string }
-type LogEntry = { time: string; title: string; text: string }
+type LogTelemetry = { rawHeard?: string; intents?: string[]; engine?: 'local' | 'hybrid'; latencyMs?: number; confidence?: 'high' | 'medium' | 'low' }
+type LogEntry = { time: string; title: string; text: string; telemetry?: LogTelemetry }
 type MemoryFilter = 'All Records' | 'Active Bays' | 'Paid Bills' | 'Past Service History'
 type ShopSettings = { upiId: string; shopName: string; mechName: string; whatsapp: string; defaultLabourRate: number; webhookUrl?: string }
 type StockItem = { partId: string; name: string; qty: number; price: number; compatibleModels: string[]; inStock: boolean; aliases?: string[]; isCustom?: boolean }
@@ -325,12 +326,116 @@ function withPlateOnce(text: string, plate: string): string {
   return `${text} · ${plate}`
 }
 
+function worstConfidence(commands: ParsedVoiceResult[]): 'high' | 'medium' | 'low' {
+  if (commands.some((c) => c.confidence === 'low')) return 'low'
+  if (commands.some((c) => c.confidence === 'medium')) return 'medium'
+  return 'high'
+}
+
+const VOICE_GUIDE_GROUPS: Array<{
+  title: string
+  chips: Array<{ label: string; lang: string; command: string }>
+}> = [
+  {
+    title: 'Job Cards & Repairs',
+    chips: [
+      { label: 'TS 09 4421 Pulsar engine oil aur brake pad add karo', lang: 'Hinglish · Create / Add', command: 'TS 09 4421 Pulsar engine oil aur brake pad add karo' },
+      { label: 'AP 28 CD 7712 Activa clutch plate change 950', lang: 'Tenglish / Telugu', command: 'AP 28 CD 7712 Activa clutch plate change 950' },
+      { label: 'KA 01 EF 2290 Splendor chain sprocket badlisu 850', lang: 'Kannada / Bangalore', command: 'KA 01 EF 2290 Splendor chain sprocket badlisu 850' },
+      { label: 'एक्टिवा 3344 इंजन ऑयल और ब्रेक शू बदलो', lang: 'Hindi Devanagari', command: 'एक्टिवा 3344 इंजन ऑयल और ब्रेक शू बदलो' },
+      { label: 'New job card TN 09 AB 1122 Shine spark plug 180', lang: 'English', command: 'New job card TN 09 AB 1122 Shine spark plug 180' },
+    ],
+  },
+  {
+    title: 'Multi-Intent & Smart Targeting',
+    chips: [
+      { label: 'TS 09 4421 ka customer naam Suresh rakho aur brake pad dal do 550', lang: 'Multi-Intent Chain', command: 'TS 09 4421 ka customer naam Suresh rakho aur brake pad dal do 550' },
+      { label: 'Priya ki Activa ka brake shoe 750 karo', lang: 'Customer + Model Target', command: 'Priya ki Activa ka brake shoe 750 karo' },
+      { label: '350 nahi 450 labour karo', lang: 'Price Correction', command: '350 nahi 450 labour karo' },
+      { label: 'shaam 6 baje tak ready', lang: 'Delivery Deadline', command: 'shaam 6 baje tak ready' },
+    ],
+  },
+  {
+    title: 'WhatsApp & Live Customer Sync',
+    chips: [
+      { label: 'Ramesh ko WhatsApp bhejo', lang: 'Zero-Click Relay + Modal', command: 'Ramesh ko WhatsApp bhejo' },
+      { label: 'live customer feed kholo', lang: 'Open /?customer=live', command: 'live customer feed kholo' },
+      { label: 'bill close madu', lang: 'Guarded Paid Confirm', command: 'bill close madu' },
+      { label: 'QR dikhao', lang: 'Zoomed UPI Pay', command: 'QR dikhao' },
+    ],
+  },
+  {
+    title: 'Stock & Parts Runner',
+    chips: [
+      { label: 'add new stock Alloy Rim 1200 qty 3', lang: 'Create Stock Part', command: 'add new stock Alloy Rim 1200 qty 3' },
+      { label: 'stock mein engine oil ka price 520 karo', lang: 'Update Catalog Price', command: 'stock mein engine oil ka price 520 karo' },
+      { label: 'clutch plate out of stock karo', lang: 'Stock Availability', command: 'clutch plate out of stock karo' },
+      { label: 'kya kya mangwana hai', lang: 'Read Parts Runner', command: 'kya kya mangwana hai' },
+      { label: 'sab parts mangwa liye', lang: 'Mark All Ordered', command: 'sab parts mangwa liye' },
+    ],
+  },
+  {
+    title: 'Admin & Garage Memory',
+    chips: [
+      { label: 'UPI ID balaji at okaxis set karo', lang: 'Dynamic UPI QR', command: 'UPI ID balaji at okaxis set karo' },
+      { label: 'default labour 450 karo', lang: 'Default Labour Rate', command: 'default labour 450 karo' },
+      { label: 'paid bills dikhao', lang: 'Memory Filter', command: 'paid bills dikhao' },
+      { label: 'memory mein Karthik search karo', lang: 'Memory Live Search', command: 'memory mein Karthik search karo' },
+      { label: '4821 ki pichli history dikhao', lang: 'Recall Visit History', command: '4821 ki pichli history dikhao' },
+    ],
+  },
+  {
+    title: 'Hands-Free Controls & Undo',
+    chips: [
+      { label: 'undo karo', lang: '1-Step Rollback', command: 'undo karo' },
+      { label: 'direct mode on karo', lang: 'No-Wake Continuous', command: 'direct mode on karo' },
+      { label: 'Telugu mode on karo', lang: 'ASR Language Switch', command: 'Telugu mode on karo' },
+      { label: 'aaj ka hisab batao', lang: 'Read Daily Khata', command: 'aaj ka hisab batao' },
+      { label: 'bill print karo', lang: '80mm Thermal Receipt', command: 'bill print karo' },
+      { label: 'khata download karo', lang: 'Export Daily CSV', command: 'khata download karo' },
+    ],
+  },
+]
+
 function Plate({ value }: { value: string }) { return <span className="plate"><b>IND</b><strong>{value}</strong></span> }
 function StatusPill({ status }: { status: Job['status'] }) { return <span className={`status status-${status.toLowerCase().replaceAll(' ', '-')}`}><i />{status}</span> }
 function WheelMark({ className = '' }: { className?: string }) { return <svg className={`wheel-mark ${className}`} viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44" /><circle cx="50" cy="50" r="7" />{Array.from({ length: 16 }, (_, i) => <line key={i} x1="50" y1="7" x2="50" y2="44" transform={`rotate(${i * 22.5} 50 50)`} />)}</svg> }
 function QrCode({ value, size = 42 }: { value: string; size?: number }) { return <QRCodeSVG className="qr" value={value} size={size} level="M" marginSize={2} title="UPI payment QR code" /> }
 function Gear({ className = '' }: { className?: string }) { return <svg className={`gear-mark ${className}`} viewBox="0 0 100 100" aria-hidden="true"><path d="M42 5h16l3 11a36 36 0 0 1 8 3l9-6 12 12-6 9a36 36 0 0 1 3 8l11 3v16l-11 3a36 36 0 0 1-3 8l6 9-12 12-9-6a36 36 0 0 1-8 3l-3 11H42l-3-11a36 36 0 0 1-8-3l-9 6-12-12 6-9a36 36 0 0 1-3-8L2 58V42l11-3a36 36 0 0 1 3-8l-6-9 12-12 9 6a36 36 0 0 1 8-3z" /><circle cx="50" cy="50" r="18" /></svg> }
 function WrenchArt() { return <svg className="wrench-art" viewBox="0 0 100 240" aria-hidden="true"><path d="M62 12a37 37 0 0 0-42 49l-6 7 24 24 8-8a37 37 0 0 0 45-42L69 66 51 48zM39 96l18 18-38 104a13 13 0 0 1-18-18z" /><path d="m17 178 24 9M10 197l24 9" /></svg> }
+function ThermalReceiptSheet({ job, shopSettings }: { job: Job; shopSettings: ShopSettings }) {
+  return (
+    <section className="thermal-receipt-sheet" aria-hidden="true">
+      <div className="thermal-head">
+        <strong>{shopSettings.shopName}</strong>
+        <small>Secunderabad · Mechanic: {shopSettings.mechName || 'Ustaad'}</small>
+        <small>{job.paid ? 'PAID TAX RECEIPT' : 'SERVICE ESTIMATE SLIP'}</small>
+      </div>
+      <div className="thermal-meta">
+        <div><span>Vehicle</span><b>{job.plate} · {job.model}</b></div>
+        <div><span>Customer</span><b>{job.customer}{job.customerPhone ? ` (+91 ${job.customerPhone})` : ''}</b></div>
+        {job.deadline && <div><span>Ready By</span><b>{job.deadline}</b></div>}
+        <div><span>Status</span><b>{job.paid ? `PAID (${job.paidAt ?? 'Settled'})` : job.status}</b></div>
+      </div>
+      <div className="thermal-items">
+        {job.items.map((item, idx) => (
+          <div className="thermal-item" key={`${item.name}-${idx}`}>
+            <span>{item.name}</span>
+            <b>{money(item.price)}</b>
+          </div>
+        ))}
+      </div>
+      <div className="thermal-total">
+        <span>TOTAL</span>
+        <span>{money(total(job))}</span>
+      </div>
+      <div className="thermal-foot">
+        <div>UPI: {shopSettings.upiId}</div>
+        <div>Thank you for riding with {shopSettings.shopName}!</div>
+      </div>
+    </section>
+  )
+}
 
 export default function Page() {
   const [jobs, setJobs] = useState<Job[]>(seedJobs)
@@ -370,6 +475,10 @@ export default function Page() {
   const [flashRow, setFlashRow] = useState<{ plate: string; itemName: string } | null>(null)
   const [liveRelayNotice, setLiveRelayNotice] = useState<RemoteNotice | null>(null)
   const [wisprAutoPending, setWisprAutoPending] = useState(false)
+  const [voiceGuideOpen, setVoiceGuideOpen] = useState(false)
+  const [voiceGuideTab, setVoiceGuideTab] = useState<string>(VOICE_GUIDE_GROUPS[0].title)
+  const [printJobPlate, setPrintJobPlate] = useState<string | null>(null)
+  const activeTelemetryRef = useRef<LogTelemetry | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const flashTimerRef = useRef<number | null>(null)
   const wisprBurstTimerRef = useRef<number | null>(null)
@@ -490,7 +599,11 @@ export default function Page() {
         [activeJobIndex, floorJobs, job],
   )
 
-  const addActivity = useCallback((title: string, text: string) => {
+  const addActivity = useCallback((title: string, text: string, telemetry?: LogTelemetry) => {
+    const resolvedTelemetry = telemetry ?? activeTelemetryRef.current ?? undefined
+    if (!telemetry && activeTelemetryRef.current) {
+      activeTelemetryRef.current = null
+    }
     setActivity((prev) => [
       {
         time: new Date().toLocaleTimeString('en-IN', {
@@ -499,6 +612,7 @@ export default function Page() {
         }),
         title,
         text,
+        ...(resolvedTelemetry ? { telemetry: resolvedTelemetry } : {}),
       },
       ...prev,
     ])
@@ -511,6 +625,94 @@ export default function Page() {
     }
     toastTimerRef.current = window.setTimeout(() => setToast(''), 3200)
   }, [])
+
+  const activePrintJob = useMemo(() => {
+    if (printJobPlate) {
+      const found = jobs.find((j) => j.plate === printJobPlate)
+      if (found) return found
+    }
+    return paymentJob ?? job ?? floorJobs[0] ?? jobs[0] ?? null
+  }, [floorJobs, job, jobs, paymentJob, printJobPlate])
+
+  const voiceLogStats = useMemo(() => {
+    const telemetryEntries = activity.filter((entry) => Boolean(entry.telemetry))
+    const totalCommands = telemetryEntries.length
+    const avgLatencyMs =
+      totalCommands > 0
+        ? (
+            telemetryEntries.reduce((sum, entry) => sum + (entry.telemetry?.latencyMs ?? 0), 0) /
+            totalCommands
+          ).toFixed(1)
+        : '0.0'
+    const multiIntentCount = telemetryEntries.filter(
+      (entry) => (entry.telemetry?.intents?.length ?? 0) > 1,
+    ).length
+    return { totalCommands, avgLatencyMs, multiIntentCount }
+  }, [activity])
+
+  const exportKhataCsv = useCallback(() => {
+    const escCsv = (val: string | number | undefined) => {
+      const str = String(val ?? '')
+      if (/[",\n\r]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`
+      }
+      return str
+    }
+    const headers = ['Plate', 'Vehicle', 'Customer', 'Phone', 'Status', 'Paid Date', 'Items', 'Total INR']
+    const rows = jobs.map((j) => [
+      j.plate,
+      j.model,
+      j.customer,
+      j.customerPhone ? `+91 ${j.customerPhone}` : '',
+      j.paid ? 'Paid' : j.status,
+      j.paidAt ?? (j.paid ? j.visit : ''),
+      j.items.map((item) => `${item.name} (${item.price})`).join('; '),
+      total(j),
+    ])
+    const csvContent = [headers, ...rows].map((row) => row.map(escCsv).join(',')).join('\r\n')
+    const now = new Date()
+    const yyyy = now.getFullYear()
+    const mm = String(now.getMonth() + 1).padStart(2, '0')
+    const dd = String(now.getDate()).padStart(2, '0')
+    const filename = `ustaadvoice-khata-${yyyy}-${mm}-${dd}.csv`
+    try {
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = filename
+      document.body.appendChild(anchor)
+      anchor.click()
+      document.body.removeChild(anchor)
+      URL.revokeObjectURL(url)
+    } catch {
+      // ignore non-DOM test environments
+    }
+    addActivity('Daily Khata CSV exported', `${jobs.length} records · ${filename}`)
+    feedback(`Exported ${filename} (${jobs.length} records)`)
+  }, [addActivity, feedback, jobs])
+
+  const triggerThermalPrint = useCallback(
+    (target?: Job | null) => {
+      const resolved = target ?? paymentJob ?? job ?? floorJobs[0] ?? jobs[0] ?? null
+      if (!resolved) {
+        feedback('No job card available to print')
+        return
+      }
+      setPrintJobPlate(resolved.plate)
+      feedback(`Thermal receipt ready for ${resolved.plate}`)
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          try {
+            window.print()
+          } catch {
+            // ignore print errors in headless environments
+          }
+        })
+      })
+    },
+    [feedback, floorJobs, job, jobs, paymentJob],
+  )
 
   // Load persisted localStorage state & ?customer= query asynchronously after mount (SSR-safe & ESLint clean)
   useEffect(() => {
@@ -944,24 +1146,26 @@ export default function Page() {
   )
 
   const applyParsedCommands = useCallback(
-    (commands: ParsedVoiceResult[]) => {
+    (commands: ParsedVoiceResult[], runTelemetry?: LogTelemetry) => {
       if (commands.length === 0) return
 
-      const needsUndo = commands.some((c) =>
-        [
-          'SET_CUSTOMER_PHONE',
-          'SET_CUSTOMER_NAME',
-          'SET_DEADLINE',
-          'CREATE_JOB_CARD',
-          'UPDATE_PRICE',
-          'ADD_ITEM',
-          'ORDER_PARTS',
-        ].includes(c.intent) ||
-        (c.intent === 'UNCERTAIN_INPUT' && c.shouldFlagOnCard && Boolean(job)),
-      )
-      if (needsUndo) {
-        pushUndoSnapshot(jobs)
-      }
+      activeTelemetryRef.current = runTelemetry ?? null
+      try {
+        const needsUndo = commands.some((c) =>
+          [
+            'SET_CUSTOMER_PHONE',
+            'SET_CUSTOMER_NAME',
+            'SET_DEADLINE',
+            'CREATE_JOB_CARD',
+            'UPDATE_PRICE',
+            'ADD_ITEM',
+            'ORDER_PARTS',
+          ].includes(c.intent) ||
+          (c.intent === 'UNCERTAIN_INPUT' && c.shouldFlagOnCard && Boolean(job)),
+        )
+        if (needsUndo) {
+          pushUndoSnapshot(jobs)
+        }
 
       let carriedTargetJob: { job: Job; activeIdx: number } | null = null
       const addedBillByPlate = new Map<string, number>()
@@ -1030,6 +1234,17 @@ export default function Page() {
               }
               feedback('Live Customer Feed: /?customer=live')
               lastSpokenReply = parsed.spokenReply
+            } else if (parsed.uiAction === 'OPEN_HELP') {
+              setVoiceGuideOpen(true)
+              feedbackParts.push('Opened Voice Command Guide')
+              lastSpokenReply = parsed.spokenReply
+            } else if (parsed.uiAction === 'PRINT_RECEIPT') {
+              triggerThermalPrint(carriedTargetJob?.job ?? paymentJob ?? job)
+              feedbackParts.push('Thermal receipt print preview ready')
+              lastSpokenReply = parsed.spokenReply
+            } else if (parsed.uiAction === 'EXPORT_KHATA') {
+              exportKhataCsv()
+              lastSpokenReply = parsed.spokenReply
             } else if (parsed.uiAction === 'NEXT_BAY') {
               if (floorJobs.length === 0) {
                 feedbackParts.push('No open bays on Workshop Floor')
@@ -1063,7 +1278,8 @@ export default function Page() {
                 lastSpokenReply = `QR scanner khol diya ${active.plate} ke liye`
               }
             } else {
-              if (paymentPlate || whatsappShare) {
+              if (voiceGuideOpen || paymentPlate || whatsappShare) {
+                setVoiceGuideOpen(false)
                 setPaymentPlate(null)
                 setWhatsappShare(null)
                 feedbackParts.push('Closed modal')
@@ -1995,16 +2211,27 @@ export default function Page() {
         }
       }
 
+      if (activeTelemetryRef.current) {
+        addActivity(
+          commands[0]?.summary || 'Voice command',
+          feedbackParts.join(' · ') || commands[0]?.spokenReply || 'Executed',
+        )
+      }
+
       if (feedbackParts.length > 0) {
         feedback(feedbackParts.join(' · '))
       }
       if (lastSpokenReply) {
         speakRef.current(lastSpokenReply)
       }
+      } finally {
+        activeTelemetryRef.current = null
+      }
     },
     [
       activeJobIndex,
       addActivity,
+      exportKhataCsv,
       feedback,
       findActiveJob,
       floorJobs,
@@ -2017,14 +2244,17 @@ export default function Page() {
       outOfStock,
       paidCollectedTotal,
       paidJobs.length,
+      paymentJob,
       paymentPlate,
       pushUndoSnapshot,
       shopSettings.shopName,
       stockInventory,
       triggerRowFlash,
+      triggerThermalPrint,
       undoStack,
       unpaidJobs,
       updateJobById,
+      voiceGuideOpen,
       whatsappShare,
     ],
   )
@@ -2074,19 +2304,29 @@ export default function Page() {
         activeCustomerNames: jobs.map((j) => j.customer),
       }
 
+      const t0 = performance.now()
       const localCommands = parseVoiceCommands(trimmed, job?.plate, parserOptions)
+      const localLatencyMs = Math.max(0.1, Number((performance.now() - t0).toFixed(1)))
+      const localTelemetry: LogTelemetry = {
+        rawHeard: trimmed,
+        intents: localCommands.map((c) => c.intent),
+        engine: 'local',
+        latencyMs: localLatencyMs,
+        confidence: worstConfidence(localCommands),
+      }
       const isSingleUncertain =
         localCommands.length === 1 && localCommands[0].intent === 'UNCERTAIN_INPUT'
 
       // Instant local execution first; only call Hybrid Cloud Rescue on low-confidence misses when configured
       if (!isSingleUncertain) {
-        applyParsedCommands(localCommands)
+        applyParsedCommands(localCommands, localTelemetry)
         return
       }
 
-      applyParsedCommands(localCommands)
+      applyParsedCommands(localCommands, localTelemetry)
 
       if (engineStatus.configured) {
+        const cloudT0 = performance.now()
         void fetch('/api/parse', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2110,7 +2350,14 @@ export default function Page() {
               (c) => c.intent !== 'UNCERTAIN_INPUT' && (c.confidence === 'high' || c.confidence === 'medium'),
             )
             if (usable.length > 0) {
-              applyParsedCommands(usable)
+              const cloudLatencyMs = Math.max(0.1, Number((performance.now() - cloudT0).toFixed(1)))
+              applyParsedCommands(usable, {
+                rawHeard: trimmed,
+                intents: usable.map((c) => c.intent),
+                engine: 'hybrid',
+                latencyMs: cloudLatencyMs,
+                confidence: worstConfidence(usable),
+              })
             }
           })
           .catch(() => {
@@ -2317,16 +2564,17 @@ export default function Page() {
 
   useEffect(() => { const updateMotion = (angle: number) => { document.documentElement.style.setProperty('--motion', `${angle}deg`); document.documentElement.style.setProperty('--counter-motion', `${-angle}deg`) }; const move = (event: MouseEvent) => updateMotion(event.clientX * 0.08 + window.scrollY * 0.5); const scroll = () => updateMotion(window.scrollY * 0.5); window.addEventListener('mousemove', move, { passive: true }); window.addEventListener('scroll', scroll, { passive: true }); return () => { window.removeEventListener('mousemove', move); window.removeEventListener('scroll', scroll) } }, [])
   useEffect(() => {
-    if (!paymentPlate && !whatsappShare) return
+    if (!paymentPlate && !whatsappShare && !voiceGuideOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setPaymentPlate(null)
         setWhatsappShare(null)
+        setVoiceGuideOpen(false)
       }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [paymentPlate, whatsappShare])
+  }, [paymentPlate, voiceGuideOpen, whatsappShare])
 
   const approveJob = useCallback(
     (targetJob: Job) => {
@@ -2614,6 +2862,13 @@ export default function Page() {
                   <Check size={15} /> Approve Estimate ({money(customerBill)}) <ArrowRight size={15} />
                 </button>
               )}
+              <button
+                type="button"
+                className="wa-copy-btn print-receipt-btn"
+                onClick={() => triggerThermalPrint(customerJob)}
+              >
+                <Printer size={14} /> Print Receipt
+              </button>
               <small className="whatsapp-sync">
                 Approving or paying here updates {shopSettings.mechName || 'Ustaad'}&apos;s Workshop Floor instantaneously.
               </small>
@@ -2633,6 +2888,7 @@ export default function Page() {
             </section>
           )}
           {toast && <div role="status" className="toast"><CheckCircle2 size={16} />{toast}</div>}
+          {customerJob && <ThermalReceiptSheet job={customerJob} shopSettings={shopSettings} />}
         </div>
       </main>
     )
@@ -2656,6 +2912,9 @@ export default function Page() {
               <a className="live-feed-pill" href="/?customer=live" target="_blank" rel="noopener noreferrer" title="Open zero-click Live WhatsApp Customer Feed">
                 <MessageCircle size={11} /> Live Feed
               </a>
+              <button type="button" className="voice-guide-pill" onClick={() => setVoiceGuideOpen(true)} title="Interactive Voice Command Guide (or say Ustaad, help)">
+                <CircleHelp size={11} /> Voice Guide
+              </button>
             </div>
           </div>
         </div>
@@ -2753,7 +3012,7 @@ export default function Page() {
                         </div>
                         {memory && <div className="memory-note"><History size={15} /><span><b>Garage Memory:</b> Last Engine Oil changed {serviceHistory[j.plate]?.lastOil ?? j.visit} · Chain Slack Adjusted</span><button onClick={e => { e.stopPropagation(); setOpenRecord(j.plate); setView('memory') }}>View Full Record <ArrowRight size={12} /></button><button aria-label="Hide garage memory note" onClick={() => setMemory(false)}><X size={13} /></button></div>}
                         <div className="job-slip"><div className="slip-caption"><span>PARTS &amp; LABOUR</span><span>QTY&nbsp;&nbsp;&nbsp; AMOUNT</span></div><div className="slip-rows">{j.items.map((item, idx) => { const isFlashed = flashRow?.plate === j.plate && flashRow.itemName === item.name; return <div data-flash={isFlashed ? 'true' : undefined} className={`slip-row ${item.status ? 'slip-attention' : ''} ${isFlashed ? 'row-flash' : ''}`} key={`${j.id}-${item.name}-${idx}`}><div className="slip-name"><span>{item.name}</span>{item.status === 'approval' && <small className="needs-approval">{money(item.price)} · Needs Approval</small>}{item.status === 'confirm' && <small className="confirm-price">Confirm Price? <button onClick={e => { e.stopPropagation(); confirmPrice(j, idx) }} aria-label="Confirm price"><Check size={12} /></button><button onClick={e => { e.stopPropagation(); removeItem(j, idx) }} aria-label="Remove item"><X size={12} /></button></small>}</div><small className="slip-meta">{item.detail}{item.ordered && <b className="ordered-tag"> · ORDERED</b>}{item.stock && <b className="order-needed-tag"> · NEEDS ORDER</b>}</small><b>{money(item.price)}</b></div> })}</div><div className="slip-total"><strong>Total</strong><b>{money(jBill)}</b></div></div>
-                        <div className="expanded-actions"><button className="send-estimate" onClick={e => { e.stopPropagation(); updateJobById(j.id, cur => ({ ...cur, status: cur.status === 'Draft' ? 'Pending Approval' : cur.status })); openWhatsAppShareModal(j, true); addActivity('Estimate sent', `WhatsApp estimate · ${j.customer} · ${j.plate}`); feedback(`WhatsApp estimate ready for ${j.customer}`) }}><MessageCircle size={15} /> Send Estimate</button><button className="send-parts" onClick={e => { e.stopPropagation(); setView('parts'); feedback('Parts required added to runner') }}><ShoppingBag size={15} /> Parts Runner</button><a className="send-parts bay-live-link" href={buildCustomerLivePath(j.plate)} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} title="Open live customer screen in new tab"><ExternalLink size={13} /> Live Link</a></div>
+                        <div className="expanded-actions"><button className="send-estimate" onClick={e => { e.stopPropagation(); updateJobById(j.id, cur => ({ ...cur, status: cur.status === 'Draft' ? 'Pending Approval' : cur.status })); openWhatsAppShareModal(j, true); addActivity('Estimate sent', `WhatsApp estimate · ${j.customer} · ${j.plate}`); feedback(`WhatsApp estimate ready for ${j.customer}`) }}><MessageCircle size={15} /> Send Estimate</button><button className="send-parts" onClick={e => { e.stopPropagation(); setView('parts'); feedback('Parts required added to runner') }}><ShoppingBag size={15} /> Parts Runner</button><a className="send-parts bay-live-link" href={buildCustomerLivePath(j.plate)} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} title="Open live customer screen in new tab"><ExternalLink size={13} /> Live Link</a><button className="send-parts print-receipt-btn" onClick={e => { e.stopPropagation(); triggerThermalPrint(j) }} title="Print 80mm thermal receipt"><Printer size={13} /> Print Receipt</button></div>
                       </div>
                       <div className="phone-card" role="group" aria-label="Customer estimate and payment card. Activate to expand." tabIndex={0} onClick={e => { if (!(e.target instanceof Element) || !e.target.closest('button')) setPaymentPlate(j.plate) }} onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); setPaymentPlate(j.plate) } }} onMouseMove={e => { const r = e.currentTarget.getBoundingClientRect(); e.currentTarget.style.setProperty('--tilt-x', `${((e.clientY - r.top) / r.height - .5) * -6}deg`); e.currentTarget.style.setProperty('--tilt-y', `${((e.clientX - r.left) / r.width - .5) * 7}deg`) }} onMouseLeave={e => { e.currentTarget.style.setProperty('--tilt-x', '0deg'); e.currentTarget.style.setProperty('--tilt-y', '0deg') }}>
                         <button className="expand-payment" onClick={e => { e.stopPropagation(); setPaymentPlate(j.plate) }}>Expand / Full Pay View <ArrowRight size={11} /></button>
@@ -2935,8 +3194,49 @@ export default function Page() {
         </div>
       )}
     </section>}
-    {view === 'log' && <section className="secondary-screen"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><div className="secondary-heading"><span>VOICE LOG / THIS SHIFT</span><h2>Every word, accounted for.</h2><p>A live trail of the commands moving your workshop.</p></div><div className="voice-log">{activity.map((entry, i) => <div className="log-row" key={`${entry.time}-${i}`}><span>{String(i + 1).padStart(2, '0')}</span><time>{entry.time}</time><div><b>{entry.title}</b><small>{entry.text}</small></div><CheckCircle2 size={16} /></div>)}</div></section>}
-    {view === 'memory' && <section className="secondary-screen memory-screen"><div className="memory-toolbar"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><button type="button" className="reset-demo-btn" onClick={resetDemo}><RotateCcw size={13} /> Reset Demo</button></div><div className="secondary-heading"><span>GARAGE MEMORY / RECORDS VAULT</span><h2>Every visit, kept in view.</h2><p>A live record of every vehicle, repair, approval and payment.</p></div><div className="vault-summary"><span><b>{jobs.length}</b> VEHICLES</span><span><b>{unpaidJobs.length}</b> OPEN BAYS</span><span><b>{money(jobs.reduce((sum, record) => sum + total(record), 0))}</b> RECORDED TOTAL</span></div><label className="vault-search"><History size={18} /><input value={memoryQuery} onChange={e => setMemoryQuery(e.target.value)} placeholder="Search 4-digit plate, vehicle model, or customer name" aria-label="Search garage memory" /><span>LIVE SEARCH</span></label><div className="memory-filters">{(['All Records', 'Active Bays', 'Paid Bills', 'Past Service History'] as MemoryFilter[]).map(filter => <button key={filter} className={memoryFilter === filter ? 'selected' : ''} onClick={() => setMemoryFilter(filter)}>{filter}{filter === 'All Records' && <b>{jobs.length}</b>}</button>)}</div><div className="memory-records">{filteredRecords.map(record => { const floorIdx = floorJobs.findIndex(candidate => candidate.id === record.id); const history = serviceHistory[record.plate] ?? { lastOil: record.visit, visits: [`${record.visit} · Service visit recorded`] }; const isOpen = openRecord === record.id || openRecord === record.plate; return <article className="memory-record" key={record.id}><div className="memory-record-head"><Plate value={record.plate} /><div><h3>{record.model}</h3><p>{record.customer} · Last visit {record.visit}</p></div><span className={`record-badge ${record.paid ? 'record-paid' : ''}`}>{record.paid ? 'PAID' : record.status.toUpperCase()}</span></div><div className="record-facts"><span><small>LAST OIL CHANGE</small><b>{history.lastOil}</b></span><span><small>VISITS IN RECORD</small><b>{history.visits.length}</b></span><span><small>ITEMIZED TOTAL</small><b>{money(total(record))}</b></span></div><div className="record-job"><div><b>Current job card</b><span>{record.items.map(item => `${item.name} ${money(item.price)}${item.ordered ? ' · Ordered' : item.stock ? ' · To order' : ''}`).join(' · ')}</span></div><strong>{money(total(record))}</strong></div>{isOpen && <div className="record-history"><b>Service history &amp; activity</b>{history.visits.map(visit => <div key={visit}><Clock3 size={14} />{visit}</div>)}{activity.filter(entry => entry.text.includes(record.plate)).slice(0, 4).map((entry, index) => <div key={`${entry.time}-${index}`}><Clock3 size={14} /><time>{entry.time}</time>{entry.title} · {entry.text}</div>)}<div><CheckCircle2 size={14} />{record.status} job · {record.items.length} line items · {money(total(record))}</div>{record.paid && <div><CheckCircle2 size={14} />Bill paid · {record.paidAt ?? record.visit}</div>}</div>}<div className="record-actions"><button onClick={() => setOpenRecord(isOpen ? null : record.id)}>{isOpen ? 'Hide full record' : 'View full history'} <ArrowRight size={13} /></button>{!record.paid && floorIdx >= 0 && <button onClick={() => { setSelected(floorIdx); setView('floor') }}>Open active bay <ArrowRight size={13} /></button>}</div></article> })}{filteredRecords.length === 0 && <div className="empty-records"><History size={22} /><b>No matching garage records</b><span>Try a plate number, model, or customer name.</span></div>}</div></section>}
+    {view === 'log' && (
+      <section className="secondary-screen">
+        <button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button>
+        <div className="secondary-heading">
+          <span>VOICE LOG / THIS SHIFT</span>
+          <h2>Every word, accounted for.</h2>
+          <p>A live trail of the commands moving your workshop.</p>
+        </div>
+        <div className="log-telemetry-summary" aria-label="Voice intelligence telemetry summary">
+          <div className="log-telemetry-card">
+            <small>TOTAL COMMANDS</small>
+            <strong>{voiceLogStats.totalCommands}</strong>
+          </div>
+          <div className="log-telemetry-card">
+            <small>AVG PARSE LATENCY (MS)</small>
+            <strong>{voiceLogStats.avgLatencyMs}ms</strong>
+          </div>
+          <div className="log-telemetry-card">
+            <small>MULTI-INTENT CHAINED</small>
+            <strong>{voiceLogStats.multiIntentCount}</strong>
+          </div>
+        </div>
+        <div className="voice-log">
+          {activity.map((entry, i) => (
+            <div className="log-row" key={`${entry.time}-${i}`}>
+              <span>{String(i + 1).padStart(2, '0')}</span>
+              <time>{entry.time}</time>
+              <div>
+                <b>{entry.title}</b>
+                <small>{entry.text}</small>
+                {entry.telemetry && (
+                  <small className="log-telemetry-strip">
+                    {`Heard: "${entry.telemetry.rawHeard ?? ''}" · ${(entry.telemetry.intents ?? []).join(' + ') || 'PARSED'} · ${(entry.telemetry.latencyMs ?? 0).toFixed(1)}ms ${entry.telemetry.engine === 'hybrid' ? 'Hybrid' : 'Local'} · ${entry.telemetry.confidence === 'high' ? 'High' : entry.telemetry.confidence === 'medium' ? 'Medium' : 'Low'}`}
+                  </small>
+                )}
+              </div>
+              <CheckCircle2 size={16} />
+            </div>
+          ))}
+        </div>
+      </section>
+    )}
+    {view === 'memory' && <section className="secondary-screen memory-screen"><div className="memory-toolbar"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button type="button" className="reset-demo-btn" onClick={exportKhataCsv}><Download size={13} /> Export Khata CSV</button><button type="button" className="reset-demo-btn" onClick={resetDemo}><RotateCcw size={13} /> Reset Demo</button></div></div><div className="secondary-heading"><span>GARAGE MEMORY / RECORDS VAULT</span><h2>Every visit, kept in view.</h2><p>A live record of every vehicle, repair, approval and payment.</p></div><div className="vault-summary"><span><b>{jobs.length}</b> VEHICLES</span><span><b>{unpaidJobs.length}</b> OPEN BAYS</span><span><b>{money(jobs.reduce((sum, record) => sum + total(record), 0))}</b> RECORDED TOTAL</span></div><label className="vault-search"><History size={18} /><input value={memoryQuery} onChange={e => setMemoryQuery(e.target.value)} placeholder="Search 4-digit plate, vehicle model, or customer name" aria-label="Search garage memory" /><span>LIVE SEARCH</span></label><div className="memory-filters">{(['All Records', 'Active Bays', 'Paid Bills', 'Past Service History'] as MemoryFilter[]).map(filter => <button key={filter} className={memoryFilter === filter ? 'selected' : ''} onClick={() => setMemoryFilter(filter)}>{filter}{filter === 'All Records' && <b>{jobs.length}</b>}</button>)}</div><div className="memory-records">{filteredRecords.map(record => { const floorIdx = floorJobs.findIndex(candidate => candidate.id === record.id); const history = serviceHistory[record.plate] ?? { lastOil: record.visit, visits: [`${record.visit} · Service visit recorded`] }; const isOpen = openRecord === record.id || openRecord === record.plate; return <article className="memory-record" key={record.id}><div className="memory-record-head"><Plate value={record.plate} /><div><h3>{record.model}</h3><p>{record.customer} · Last visit {record.visit}</p></div><span className={`record-badge ${record.paid ? 'record-paid' : ''}`}>{record.paid ? 'PAID' : record.status.toUpperCase()}</span></div><div className="record-facts"><span><small>LAST OIL CHANGE</small><b>{history.lastOil}</b></span><span><small>VISITS IN RECORD</small><b>{history.visits.length}</b></span><span><small>ITEMIZED TOTAL</small><b>{money(total(record))}</b></span></div><div className="record-job"><div><b>Current job card</b><span>{record.items.map(item => `${item.name} ${money(item.price)}${item.ordered ? ' · Ordered' : item.stock ? ' · To order' : ''}`).join(' · ')}</span></div><strong>{money(total(record))}</strong></div>{isOpen && <div className="record-history"><b>Service history &amp; activity</b>{history.visits.map(visit => <div key={visit}><Clock3 size={14} />{visit}</div>)}{activity.filter(entry => entry.text.includes(record.plate)).slice(0, 4).map((entry, index) => <div key={`${entry.time}-${index}`}><Clock3 size={14} /><time>{entry.time}</time>{entry.title} · {entry.text}</div>)}<div><CheckCircle2 size={14} />{record.status} job · {record.items.length} line items · {money(total(record))}</div>{record.paid && <div><CheckCircle2 size={14} />Bill paid · {record.paidAt ?? record.visit}</div>}</div>}<div className="record-actions"><button onClick={() => setOpenRecord(isOpen ? null : record.id)}>{isOpen ? 'Hide full record' : 'View full history'} <ArrowRight size={13} /></button>{!record.paid && floorIdx >= 0 && <button onClick={() => { setSelected(floorIdx); setView('floor') }}>Open active bay <ArrowRight size={13} /></button>}</div></article> })}{filteredRecords.length === 0 && <div className="empty-records"><History size={22} /><b>No matching garage records</b><span>Try a plate number, model, or customer name.</span></div>}</div></section>}
     {view === 'admin' && <section className="secondary-screen admin-screen"><div className="memory-toolbar"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><button type="button" className="reset-demo-btn" onClick={resetDemo}><RotateCcw size={13} /> Reset Defaults</button></div><div className="secondary-heading"><span>ADMIN / SHOP SETTINGS</span><h2>Your garage, your rules.</h2><p>Edit shop identity, UPI handle, WhatsApp number, and default labour rate.</p></div><div className="admin-grid"><form className="admin-form" onSubmit={e => { e.preventDefault(); try { window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(shopSettings)) } catch { /* ignore */ }; feedback('Settings saved — QR & WhatsApp updated'); speak('Settings save ho gayi') }}><div className="admin-field"><label htmlFor="adm-shop">Shop Name</label><input id="adm-shop" value={shopSettings.shopName} onChange={e => setShopSettings(p => ({ ...p, shopName: e.target.value }))} placeholder="Balaji Two-Wheeler Works" /></div><div className="admin-field"><label htmlFor="adm-upi">UPI ID (QR Handle)</label><input id="adm-upi" value={shopSettings.upiId} onChange={e => setShopSettings(p => ({ ...p, upiId: e.target.value }))} placeholder="yourshop@upi" /></div><div className="admin-field-row"><div className="admin-field"><label htmlFor="adm-mech">Mechanic Name</label><input id="adm-mech" value={shopSettings.mechName} onChange={e => setShopSettings(p => ({ ...p, mechName: e.target.value }))} placeholder="Ustaad" /></div><div className="admin-field"><label htmlFor="adm-labour">Default Labour Rate (₹)</label><input id="adm-labour" type="number" min={50} max={5000} value={shopSettings.defaultLabourRate} onChange={e => setShopSettings(p => ({ ...p, defaultLabourRate: Number.parseInt(e.target.value, 10) || 350 }))} /></div></div><div className="admin-field"><label htmlFor="adm-wa">WhatsApp / Phone Number</label><input id="adm-wa" type="tel" value={shopSettings.whatsapp} onChange={e => setShopSettings(p => ({ ...p, whatsapp: e.target.value }))} placeholder="919876543210 (optional country code)" /><small>Prefills recipient in WhatsApp share; leave blank to pick contact on WhatsApp.</small></div><div className="admin-field"><label htmlFor="adm-webhook">Webhook URL (Optional Live WhatsApp Relay)</label><input id="adm-webhook" type="url" value={shopSettings.webhookUrl ?? ''} onChange={e => setShopSettings(p => ({ ...p, webhookUrl: e.target.value }))} placeholder="https://example.com/webhook (optional)" /><small>Optional non-blocking POST when sending an estimate; local zero-click relay always works.</small></div><button type="submit" className="admin-save"><Check size={15} /> Save Settings</button></form><aside className="admin-preview-card"><span>LIVE CUSTOMER BILL PREVIEW</span><h3>{shopSettings.shopName || DEFAULT_SHOP_SETTINGS.shopName}</h3><p>Mechanic: {shopSettings.mechName || 'Ustaad'} · Default Labour: {money(shopSettings.defaultLabourRate)}</p><div className="admin-qr-wrap"><QrCode value={paymentLink(floorJobs[0] ?? seedJobs[0], total(floorJobs[0] ?? seedJobs[0]), shopSettings)} size={132} /></div><b>{shopSettings.upiId || DEFAULT_SHOP_SETTINGS.upiId}</b><small>Saved locally &amp; synced live across open browser tabs via BroadcastChannel.</small></aside></div></section>}
     {(isListening || wakeTriggered || interimTranscript.trim().length > 0) && (
       <section className="live-transcript-tray" aria-live="polite" aria-label="Live spoken transcript">
@@ -3186,7 +3486,69 @@ export default function Page() {
     </footer>
     {toast && <div role="status" className="toast"><CheckCircle2 size={16} />{toast}</div>}
   </div>
-  { paymentJob && <div className="payment-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setPaymentPlate(null) }}><section className="payment-dialog" role="dialog" aria-modal="true" aria-labelledby="payment-view-title" tabIndex={-1}><div className="memory-toolbar"><button className="back-workshop payment-back" autoFocus onClick={() => setPaymentPlate(null)}><ArrowRight size={15} /> Back to Workshop</button><a className="wa-order-link" href={buildCustomerLivePath(paymentJob.plate)} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} /> Open Live Customer Link</a></div><div className="payment-dialog-heading"><span>CUSTOMER WHATSAPP / UPI PAY VIEW</span><h2 id="payment-view-title">{paymentJob.status === 'Approved' ? 'Final itemized bill' : 'Customer estimate'}</h2><p>{paymentJob.customer}{paymentJob.customerPhone ? ` (+91 ${paymentJob.customerPhone})` : ''} · {paymentJob.model} · {paymentJob.plate}</p></div><div className="payment-detail-card"><div className="payment-shop">{shopSettings.shopName} <small>Secunderabad · Customer copy</small></div>{paymentJob.status === 'Approved' ? <><div className="payment-bill-title"><CheckCircle2 size={17} /> FINAL ITEMIZED BILL</div><div className="payment-line-items">{paymentJob.items.map((item, index) => <div key={`${item.name}-${index}`}><span>{item.name}<small>{item.detail}</small></span><b>{money(item.price)}</b></div>)}</div><div className="payment-total"><b>Total due</b><strong>{money(paymentBill)}</strong></div><QrCode value={paymentLink(paymentJob, paymentBill, shopSettings)} size={180} /><div className="payment-upi">SCAN TO PAY WITH ANY UPI APP · {shopSettings.upiId}</div><button className={`paid-button payment-paid ${paymentJob.paid ? 'paid' : ''}`} onClick={() => markJobPaid(paymentJob)}>{paymentJob.paid ? <><CheckCircle2 size={15} /> PAID · THANK YOU</> : <>Mark Paid <ArrowRight size={14} /></>}</button></> : <><div className="estimate-bubble payment-estimate"><b>WhatsApp estimate · {money(paymentBill)}</b>{paymentJob.items.map((item, index) => <span key={`${item.name}-${index}`}>{item.name} · {money(item.price)}{item.status === 'approval' ? ' · pending approval' : ''}</span>)}</div><div className="payment-total"><b>Estimated total</b><strong>{money(paymentBill)}</strong></div><button className="approve-estimate payment-approve" onClick={() => approveJob(paymentJob)}><Check size={15} /> Approve estimate <ArrowRight size={15} /></button><small className="whatsapp-sync">Customer Live Sync via WhatsApp</small></>}</div><p className="payment-hint">UPI: {shopSettings.upiId} · replace in Admin Settings. Press Esc or click outside to return to the active bay.</p></section></div> }
+  { paymentJob && <div className="payment-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setPaymentPlate(null) }}><section className="payment-dialog" role="dialog" aria-modal="true" aria-labelledby="payment-view-title" tabIndex={-1}><div className="memory-toolbar"><button className="back-workshop payment-back" autoFocus onClick={() => setPaymentPlate(null)}><ArrowRight size={15} /> Back to Workshop</button><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button type="button" className="wa-order-link print-receipt-btn" onClick={() => triggerThermalPrint(paymentJob)}><Printer size={13} /> Print Receipt</button><a className="wa-order-link" href={buildCustomerLivePath(paymentJob.plate)} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} /> Open Live Customer Link</a></div></div><div className="payment-dialog-heading"><span>CUSTOMER WHATSAPP / UPI PAY VIEW</span><h2 id="payment-view-title">{paymentJob.status === 'Approved' ? 'Final itemized bill' : 'Customer estimate'}</h2><p>{paymentJob.customer}{paymentJob.customerPhone ? ` (+91 ${paymentJob.customerPhone})` : ''} · {paymentJob.model} · {paymentJob.plate}</p></div><div className="payment-detail-card"><div className="payment-shop">{shopSettings.shopName} <small>Secunderabad · Customer copy</small></div>{paymentJob.status === 'Approved' ? <><div className="payment-bill-title"><CheckCircle2 size={17} /> FINAL ITEMIZED BILL</div><div className="payment-line-items">{paymentJob.items.map((item, index) => <div key={`${item.name}-${index}`}><span>{item.name}<small>{item.detail}</small></span><b>{money(item.price)}</b></div>)}</div><div className="payment-total"><b>Total due</b><strong>{money(paymentBill)}</strong></div><QrCode value={paymentLink(paymentJob, paymentBill, shopSettings)} size={180} /><div className="payment-upi">SCAN TO PAY WITH ANY UPI APP · {shopSettings.upiId}</div><button className={`paid-button payment-paid ${paymentJob.paid ? 'paid' : ''}`} onClick={() => markJobPaid(paymentJob)}>{paymentJob.paid ? <><CheckCircle2 size={15} /> PAID · THANK YOU</> : <>Mark Paid <ArrowRight size={14} /></>}</button></> : <><div className="estimate-bubble payment-estimate"><b>WhatsApp estimate · {money(paymentBill)}</b>{paymentJob.items.map((item, index) => <span key={`${item.name}-${index}`}>{item.name} · {money(item.price)}{item.status === 'approval' ? ' · pending approval' : ''}</span>)}</div><div className="payment-total"><b>Estimated total</b><strong>{money(paymentBill)}</strong></div><button className="approve-estimate payment-approve" onClick={() => approveJob(paymentJob)}><Check size={15} /> Approve estimate <ArrowRight size={15} /></button><small className="whatsapp-sync">Customer Live Sync via WhatsApp</small></>}</div><p className="payment-hint">UPI: {shopSettings.upiId} · replace in Admin Settings. Press Esc or click outside to return to the active bay.</p></section></div> }
   { whatsappShare && <div className="payment-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setWhatsappShare(null) }}><section className="payment-dialog wa-dialog" role="dialog" aria-modal="true" aria-labelledby="wa-share-title" tabIndex={-1}><button className="back-workshop payment-back" autoFocus onClick={() => setWhatsappShare(null)}><ArrowRight size={15} /> Back to Workshop</button><div className="payment-dialog-heading"><span>REAL WHATSAPP ESTIMATE SHARE</span><h2 id="wa-share-title">Send to {whatsappShare.customer}</h2><p>{whatsappShare.model} · {whatsappShare.plate} · {money(whatsappShare.bill)}</p></div><div className="payment-detail-card"><div className="admin-field"><label htmlFor="wa-phone-override">Customer WhatsApp Number (10-digit Indian auto-adds +91)</label><input id="wa-phone-override" type="tel" value={whatsappShare.phone} onChange={e => setWhatsappShare(prev => prev ? { ...prev, phone: e.target.value } : null)} placeholder="e.g. 9876543210 or leave blank to pick contact" /></div><pre className="wa-preview-box">{whatsappShare.message}</pre><div className="wa-share-actions"><a className="wa-open-btn" href={buildWhatsAppUrl(whatsappShare.phone, whatsappShare.message)} target="_blank" rel="noopener noreferrer"><MessageCircle size={15} /> Open WhatsApp ({normalizeIndianWhatsApp(whatsappShare.phone) || 'pick contact'})</a><button type="button" className="wa-copy-btn" onClick={async () => { await navigator.clipboard?.writeText(whatsappShare.message); feedback('WhatsApp estimate copied to clipboard') }}><Copy size={14} /> Copy Message</button><a className="wa-copy-btn" href={buildCustomerLivePath(whatsappShare.plate)} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} /> Open Live Customer Link</a><a className="wa-copy-btn" href="/?customer=live" target="_blank" rel="noopener noreferrer"><ExternalLink size={14} /> Open Live Feed (?customer=live)</a></div></div></section></div> }
+  { voiceGuideOpen && (
+    <div
+      className="voice-guide-overlay"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) setVoiceGuideOpen(false)
+      }}
+    >
+      <aside className="voice-guide-drawer" role="dialog" aria-modal="true" aria-labelledby="voice-guide-title">
+        <div className="voice-guide-head">
+          <div>
+            <span>INTERACTIVE VOICE COMMAND GUIDE</span>
+            <h2 id="voice-guide-title">Speak or click any command.</h2>
+            <p>Every chip executes live through the Pan-India NLU engine.</p>
+          </div>
+          <button
+            type="button"
+            className="voice-guide-close"
+            onClick={() => setVoiceGuideOpen(false)}
+            aria-label="Close Voice Guide"
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <div className="voice-guide-tabs" role="tablist" aria-label="Voice guide categories">
+          {VOICE_GUIDE_GROUPS.map((group) => (
+            <button
+              key={group.title}
+              type="button"
+              role="tab"
+              aria-selected={voiceGuideTab === group.title}
+              className={`voice-guide-tab ${voiceGuideTab === group.title ? 'active' : ''}`}
+              onClick={() => setVoiceGuideTab(group.title)}
+            >
+              {group.title}
+            </button>
+          ))}
+        </div>
+        <div className="voice-guide-chips">
+          {(VOICE_GUIDE_GROUPS.find((g) => g.title === voiceGuideTab) ?? VOICE_GUIDE_GROUPS[0]).chips.map(
+            (chip) => (
+              <button
+                key={chip.command}
+                type="button"
+                className="voice-guide-chip"
+                onClick={() => {
+                  setVoiceGuideOpen(false)
+                  runCommand(chip.command)
+                }}
+              >
+                <div>
+                  <strong>“{chip.label}”</strong>
+                  <small>{chip.lang}</small>
+                </div>
+                <span>Run ↗</span>
+              </button>
+            ),
+          )}
+        </div>
+      </aside>
+    </div>
+  )}
+  { activePrintJob && <ThermalReceiptSheet job={activePrintJob} shopSettings={shopSettings} /> }
   </main >
 }

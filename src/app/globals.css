@@ -304,9 +304,64 @@
 }
 
 /* Chunk 7: Live WhatsApp Feed badge, masthead feed link & waiting relay box */
-.masthead-subactions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.masthead-subactions{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;justify-content:flex-end}
 .live-feed-pill{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:12px;border:1px solid #355f44;background:#193524;color:#d6f5df;font:700 8px var(--mono);text-decoration:none;white-space:nowrap;transition:background .15s ease,transform .15s ease}
 .live-feed-pill:hover{background:#234d34;transform:translateY(-1px)}
+.voice-guide-pill{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:12px;border:1px solid #755b31;background:#262015;color:#f7e2b8;font:700 8px var(--mono);white-space:nowrap;transition:background .15s ease,transform .15s ease}
+.voice-guide-pill:hover{background:#382e1d;transform:translateY(-1px)}
 .wa-incoming-pill{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:14px;border:1px solid #1f6b43;background:#dcf7e4;color:#124d2d;font:700 9px var(--mono);white-space:nowrap}
 .waiting-relay-box{text-align:center;align-items:center;gap:10px;padding:28px 22px}
 .waiting-relay-box h2{margin:6px 0 4px;font-family:var(--serif);font-size:22px;color:#171817}
+
+/* Chunk 8: Voice Command Guide Drawer, Telemetry Strip, CSV Export & Thermal 80mm Print */
+.voice-guide-overlay{position:fixed;inset:0;z-index:35;background:rgba(20,21,20,.48);backdrop-filter:blur(3px);display:flex;justify-content:flex-end}
+.voice-guide-drawer{width:min(540px,100vw);height:100%;background:#faf9f2;color:#171817;border-left:2px solid #242522;box-shadow:-12px 0 36px rgba(20,21,20,.24);display:flex;flex-direction:column;padding:20px 22px;gap:14px;overflow-y:auto}
+.voice-guide-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;border-bottom:1.5px solid #e1dccd;padding-bottom:12px}
+.voice-guide-head span{display:block;font:700 9px var(--mono);letter-spacing:.6px;color:#9b5b26}
+.voice-guide-head h2{margin:4px 0 3px;font-family:var(--serif);font-size:24px;line-height:1.15}
+.voice-guide-head p{margin:0;font-size:11px;color:#52534d}
+.voice-guide-close{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border:1.5px solid #242522;border-radius:8px;background:#fff;color:#171817;flex-shrink:0}
+.voice-guide-close:hover{border-color:#eb6b1d;color:#eb6b1d}
+.voice-guide-tabs{display:flex;flex-wrap:wrap;gap:6px}
+.voice-guide-tab{padding:5px 10px;border:1px solid #d5d0c2;border-radius:16px;background:#fff;color:#3d3e38;font:700 10px Arial,Helvetica,sans-serif}
+.voice-guide-tab.active{border-color:#171817;background:#171817;color:#faf9f2}
+.voice-guide-chips{display:flex;flex-direction:column;gap:8px}
+.voice-guide-chip{text-align:left;padding:10px 12px;border:1.5px solid #242522;border-radius:10px;background:#fffef9;box-shadow:0 2px 0 #2425221a;display:flex;align-items:center;justify-content:space-between;gap:10px;transition:transform .14s ease,border-color .14s ease}
+.voice-guide-chip:hover{transform:translateY(-1px);border-color:#eb6b1d}
+.voice-guide-chip div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.voice-guide-chip strong{font-size:12px;color:#171817}
+.voice-guide-chip small{font:700 9px var(--mono);color:#75521d}
+.voice-guide-chip span{flex-shrink:0;padding:3px 8px;border-radius:12px;background:#eaf6ed;color:#1f6b43;font:700 9px var(--mono)}
+
+.log-telemetry-summary{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 14px}
+.log-telemetry-card{flex:1 1 160px;padding:10px 14px;border:1.5px solid #242522;border-radius:10px;background:#fffef9;display:flex;flex-direction:column;gap:3px}
+.log-telemetry-card small{font:700 9px var(--mono);letter-spacing:.5px;color:#62645c}
+.log-telemetry-card strong{font:700 18px var(--serif);color:#171817}
+.log-telemetry-strip{display:block;margin-top:4px;padding:3px 7px;border-radius:5px;border:1px solid #e4dfd0;background:#f7f5ec;color:#4f5148;font:600 9px var(--mono);word-break:break-word}
+
+.thermal-receipt-sheet{display:none}
+.print-receipt-btn{display:inline-flex;align-items:center;gap:5px}
+
+@media print{
+  @page{size:80mm auto;margin:6mm}
+  body{background:#fff!important;color:#000!important}
+  .page-shell>*:not(.thermal-receipt-sheet),
+  .customer-portal-shell>*:not(.thermal-receipt-sheet),
+  .payment-overlay,
+  .voice-guide-overlay,
+  .voice-dock,
+  .live-transcript-tray,
+  .voice-confirm-bar,
+  .toast{display:none!important}
+  .editorial-app,.customer-portal-app,.page-shell,.customer-portal-shell{padding:0!important;margin:0!important;width:100%!important;max-width:none!important;background:#fff!important}
+  .thermal-receipt-sheet{display:block!important;width:72mm;margin:0 auto;padding:6px 0;font-family:"Courier New",Courier,monospace;color:#000;font-size:11px;line-height:1.35}
+  .thermal-head{text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px}
+  .thermal-head strong{display:block;font-size:14px;letter-spacing:.3px}
+  .thermal-head small{display:block;font-size:9px}
+  .thermal-meta{border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;font-size:10px}
+  .thermal-meta div{display:flex;justify-content:space-between;gap:6px}
+  .thermal-items{border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px}
+  .thermal-item{display:flex;justify-content:space-between;gap:8px;margin-bottom:3px}
+  .thermal-total{display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:6px}
+  .thermal-foot{text-align:center;font-size:9px}
+}

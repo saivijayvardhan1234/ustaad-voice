@@ -670,14 +670,14 @@ const VEHICLE_PATTERNS: Array<{
 }> = [
   { model: 'Bajaj Pulsar 220F', color: 'orange', aliases: ['pulsar 220', 'pulsar 220f', '220f'] },
   { model: 'Bajaj Pulsar NS200', color: 'orange', aliases: ['pulsar ns200', 'ns200', 'ns 200'] },
-  { model: 'Bajaj Pulsar 150', color: 'orange', aliases: ['pulsar 150', 'pulsar', 'pulser', 'palsar'] },
-  { model: 'Honda Activa 6G', color: 'blue', aliases: ['activa 6g', 'activa 5g', 'activa 125', 'activa', 'aktiva'] },
-  { model: 'TVS Apache RTR 160', color: 'green', aliases: ['apache rtr 160', 'apache 160', 'apache 200', 'apache', 'rtr 160', 'apachi'] },
-  { model: 'Hero Splendor Plus', color: 'orange', aliases: ['splendor plus', 'splendor', 'splender', 'isplendor'] },
-  { model: 'TVS Jupiter', color: 'blue', aliases: ['tvs jupiter', 'jupiter'] },
-  { model: 'Suzuki Access 125', color: 'blue', aliases: ['access 125', 'access', 'axess'] },
-  { model: 'Honda Shine', color: 'green', aliases: ['cb shine', 'honda shine', 'shine', 'sp 125', 'sp125'] },
-  { model: 'Royal Enfield Classic 350', color: 'orange', aliases: ['classic 350', 'royal enfield', 'bullet 350', 'bullet', 'enfield'] },
+  { model: 'Bajaj Pulsar 150', color: 'orange', aliases: ['pulsar 150', 'pulsar', 'pulser', 'palsar', 'पल्सर', 'పల్సర్'] },
+  { model: 'Honda Activa 6G', color: 'blue', aliases: ['activa 6g', 'activa 5g', 'activa 125', 'activa', 'aktiva', 'एक्टिवा', 'యాక్టివా'] },
+  { model: 'TVS Apache RTR 160', color: 'green', aliases: ['apache rtr 160', 'apache 160', 'apache 200', 'apache', 'rtr 160', 'apachi', 'अपाचे'] },
+  { model: 'Hero Splendor Plus', color: 'orange', aliases: ['splendor plus', 'splendor', 'splender', 'isplendor', 'स्प्लेंडर', 'స్ప్లెండర్'] },
+  { model: 'TVS Jupiter', color: 'blue', aliases: ['tvs jupiter', 'jupiter', 'जुपिटर'] },
+  { model: 'Suzuki Access 125', color: 'blue', aliases: ['access 125', 'access', 'axess', 'एक्सेस'] },
+  { model: 'Honda Shine', color: 'green', aliases: ['cb shine', 'honda shine', 'shine', 'sp 125', 'sp125', 'शाइन'] },
+  { model: 'Royal Enfield Classic 350', color: 'orange', aliases: ['classic 350', 'royal enfield', 'bullet 350', 'bullet', 'enfield', 'बुलेट'] },
   { model: 'Bajaj Auto Rickshaw RE', color: 'green', aliases: ['auto rickshaw', 'autorickshaw', 'bajaj re', 'ape auto', 'auto', 'rickshaw'] },
   { model: 'Hero HF Deluxe', color: 'orange', aliases: ['hf deluxe', 'deluxe', 'passion pro', 'passion'] },
   { model: 'Yamaha FZ-S', color: 'blue', aliases: ['yamaha fz', 'fz-s', 'fzs', 'r15'] },
@@ -838,6 +838,12 @@ export function detectVehicleModel(text: string): DetectedVehicle | null {
   ).sort((a, b) => b.alias.length - a.alias.length)
 
   for (const { entry, alias } of sorted) {
+    if (/[^\x00-\x7F]/.test(alias)) {
+      if (lower.includes(alias.toLowerCase())) {
+        return { model: entry.model, color: entry.color }
+      }
+      continue
+    }
     const regex = new RegExp(`\\b${escapeRegex(alias)}\\b`, 'i')
     if (regex.test(lower)) {
       return { model: entry.model, color: entry.color }

@@ -176,7 +176,15 @@ export type ParsedVoiceResult =
     }
   | {
       intent: 'VOICE_UI_ACTION'
-      uiAction: 'NEXT_BAY' | 'PREV_BAY' | 'OPEN_PAY' | 'CLOSE_MODAL' | 'OPEN_LIVE_CUSTOMER'
+      uiAction:
+        | 'NEXT_BAY'
+        | 'PREV_BAY'
+        | 'OPEN_PAY'
+        | 'CLOSE_MODAL'
+        | 'OPEN_LIVE_CUSTOMER'
+        | 'OPEN_HELP'
+        | 'PRINT_RECEIPT'
+        | 'EXPORT_KHATA'
       confidence: 'high'
       spokenReply: string
       summary: string
@@ -413,9 +421,10 @@ function extractFourDigits(text: string): string | null {
   const digits = match[1]
   const hasPlateContext =
     detectVehicleModel(text) !== null ||
-    /\b(?:plate|number|no\.?|bay|card|bike|scooter|scooty|auto|naya|new|history|memory|khata|purana|bill|paid|approve|estimate|hata|remove)\b/i.test(
+    /\b(?:plate|number|no\.?|bay|card|bike|scooter|scooty|auto|naya|new|history|memory|khata|purana|pichli|pichla|last|previous|kab|service|bill|paid|approve|estimate|hata|remove)\b/i.test(
       text,
-    )
+    ) ||
+    /(?:गाड़ी|बाइक|स्कूटर|एक्टिवा|पल्सर|पिछली|बदलो)/.test(text)
   if (!hasPlateContext) return null
   const beforeDigits = cleaned.slice(0, match.index ?? 0)
   // Avoid mistaking a big standalone part price ("clutch plate 1200") for a plate
@@ -542,7 +551,15 @@ export function parseVoiceCommand(
   const matchedActivePlate = (() => {
     const query = (fullPlate ?? fourDigits)?.replace(/\s+/g, '').toLowerCase()
     if (!query) return undefined
-    return activePlates.find((p) => p.replace(/\s+/g, '').toLowerCase().includes(query))
+    const exactOrSub = activePlates.find((p) => p.replace(/\s+/g, '').toLowerCase().includes(query))
+    if (exactOrSub) return exactOrSub
+    const tail4 = query.match(/(\d{4})$/)?.[1]
+    const stateRto = query.match(/^([a-z]{2}\d{2})/)?.[1]
+    if (!tail4) return undefined
+    return activePlates.find((p) => {
+      const cleanP = p.replace(/\s+/g, '').toLowerCase()
+      return cleanP.endsWith(tail4) && (!stateRto || cleanP.startsWith(stateRto))
+    })
   })()
   const matchedParts = findCatalogParts(trimmed, liveStock)
   const vehicle = detectVehicleModel(trimmed)
@@ -817,6 +834,45 @@ export function parseVoiceCommand(
         confidence: 'high',
         spokenReply: 'Opening Live Customer Screen.',
         summary: 'Open Live Customer Portal',
+      }
+    }
+    if (
+      /\b(?:help|commands?\s+(?:dikhao|batao|show|list|torisu)|kya\s+(?:kya\s+)?bol\s+sakte\s+(?:hain|ho)|voice\s+guide|madad|em\s+cheppali|sahaya|what\s+can\s+i\s+say|help\s+(?:kholo|dikhao|chahiye))\b/i.test(
+        normalized,
+      )
+    ) {
+      return {
+        intent: 'VOICE_UI_ACTION',
+        uiAction: 'OPEN_HELP',
+        confidence: 'high',
+        spokenReply: 'Voice Guide khol diya — koi bhi command tap ya bol sakte hain.',
+        summary: 'Open Voice Command Guide',
+      }
+    }
+    if (
+      /\b(?:bill\s+print(?:\s+karo|\s+cheyyi|\s+madu)?|receipt\s+print(?:\s+karo|\s+cheyyi|\s+madu)?|print\s+(?:bill|receipt|karo|cheyyi|madu)|thermal\s+receipt)\b/i.test(
+        normalized,
+      )
+    ) {
+      return {
+        intent: 'VOICE_UI_ACTION',
+        uiAction: 'PRINT_RECEIPT',
+        confidence: 'high',
+        spokenReply: 'Receipt print preview khol raha hoon.',
+        summary: 'Print thermal bill receipt',
+      }
+    }
+    if (
+      /\b(?:report\s+export(?:\s+karo)?|khata\s+(?:download|export)(?:\s+karo)?|export\s+(?:khata|csv|report)|csv\s+(?:download|export)(?:\s+karo)?|download\s+(?:khata|csv|report))\b/i.test(
+        normalized,
+      )
+    ) {
+      return {
+        intent: 'VOICE_UI_ACTION',
+        uiAction: 'EXPORT_KHATA',
+        confidence: 'high',
+        spokenReply: 'Daily Khata CSV download ho raha hai.',
+        summary: 'Export Daily Khata CSV',
       }
     }
     if (/\b(?:next\s+bay|agla\s+(?:bike|bay|card)|next\s+bike|agla)\b/i.test(normalized)) {
@@ -1226,10 +1282,13 @@ export function parseVoiceCommand(
         intent: 'SELECT_BAY',
         modelQuery: vehicle.model,
         targetModel: vehicle.model,
+        ...(matchedCustomer
+          ? { customerQuery: matchedCustomer, targetCustomer: matchedCustomer }
+          : {}),
         showHistory,
         confidence: 'high',
-        spokenReply: `${vehicle.model} ${showHistory ? 'history dikha raha hoon' : 'bay open kar diya'}.`,
-        summary: `Select ${vehicle.model}${showHistory ? ' + history' : ''}`,
+        spokenReply: `${matchedCustomer ? `${matchedCustomer} (${vehicle.model})` : vehicle.model} ${showHistory ? 'history dikha raha hoon' : 'bay open kar diya'}.`,
+        summary: `Select ${matchedCustomer ? `${matchedCustomer} · ` : ''}${vehicle.model}${showHistory ? ' + history' : ''}`,
       }
     }
     if (matchedCustomer) {

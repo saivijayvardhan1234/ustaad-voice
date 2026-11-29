@@ -157,7 +157,7 @@ export async function POST(request: Request) {
       'SET_DEADLINE (deadline, targetPlate?, targetCustomer?, targetModel?),',
       'NAVIGATE_TAB (tab: "floor"|"parts"|"log"|"memory"|"admin"),',
       'SELECT_BAY (ordinal?, bayIndex?, selectLast?, plate?, modelQuery?, customerQuery?, showHistory: boolean),',
-      'VOICE_UI_ACTION (uiAction: "NEXT_BAY"|"PREV_BAY"|"OPEN_PAY"|"CLOSE_MODAL"|"OPEN_LIVE_CUSTOMER"),',
+      'VOICE_UI_ACTION (uiAction: "NEXT_BAY"|"PREV_BAY"|"OPEN_PAY"|"CLOSE_MODAL"|"OPEN_LIVE_CUSTOMER"|"OPEN_HELP"|"PRINT_RECEIPT"|"EXPORT_KHATA"),',
       'WORKFLOW_ACTION (action: "SEND_ESTIMATE"|"APPROVE_ESTIMATE"|"MARK_PAID", plate?, targetCustomer?, targetModel?),',
       'RECALL_HISTORY (plateQuery?, targetCustomer?, targetModel?),',
       'STOCK_ACTION (stockOp: "ADD_PART"|"UPDATE_PRICE"|"UPDATE_QTY"|"SET_STATUS"|"FILTER", partName?, price?, qty?, inStock?, filterQuery?),',
