@@ -44,3 +44,70 @@
 @media(min-width:1101px){.voice-dock{grid-template-columns:auto minmax(200px,1fr) auto 145px}}
 @media(max-width:1100px){.voice-dock{grid-template-columns:auto minmax(170px,1fr) auto}}
 @media(max-width:760px){.voice-dock{grid-template-columns:minmax(0,1fr) auto}.mic-side{flex-wrap:wrap}.tts-toggle{width:28px;height:28px}.handsfree-btn{height:28px;padding:0 8px;font-size:8px}.engine-popover{top:82px;right:12px}}
+
+/* Nav alignment for Admin icon */
+.main-nav button{display:inline-flex;align-items:center;gap:5px}
+
+/* Order sheet actions */
+.order-sheet-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.wa-order-link{display:inline-flex;align-items:center;gap:6px;border:1.5px solid #242522;border-radius:5px;background:#fffef9;color:#171817;padding:8px 12px;font-size:9px;font-weight:700;text-decoration:none}
+.wa-order-link:hover{border-color:#36a366;color:#276b3d;background:#eaf6ed}
+
+/* Stock & Bike Compatibility panel (cream paper + ink border editorial style) */
+.stock-panel{margin-top:22px;padding:18px;border:1.5px solid #242522;border-radius:12px;background:#fffef9;box-shadow:0 4px 0 #2222}
+.stock-panel-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+.stock-panel-head>div:first-child{display:flex;align-items:center;gap:8px;font-size:14px}
+.stock-panel-head svg{color:#b3652f}
+.stock-out-badge{padding:3px 8px;border-radius:12px;background:#fff0d6;color:#9a6429;font:700 9px var(--mono)}
+.stock-filters{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.stock-filters button{padding:5px 10px;border:1px solid #d8d4c6;border-radius:16px;background:#faf9f2;color:#55564e;font-size:9px;font-weight:600}
+.stock-filters button.selected{border-color:#242522;background:#242522;color:#fff}
+.stock-search-input{height:28px;width:160px;padding:0 9px;border:1px solid #bdb9ab;border-radius:7px;background:#fff;color:#171817;font-size:10px}
+.stock-table{display:flex;flex-direction:column}
+.stock-row{display:grid;grid-template-columns:minmax(150px,1.2fr) 64px 72px minmax(180px,1.6fr) 128px;align-items:center;gap:10px;padding:10px 6px;border-top:1px solid #eae8df;font-size:11px;font-variant-numeric:tabular-nums}
+.stock-row.stock-header{border-top:0;padding-top:4px;padding-bottom:8px;color:#78786f;font:700 8px var(--mono);letter-spacing:.5px;text-transform:uppercase}
+.stock-row.stock-out{background:#fff8eb}
+.stock-row b{font-size:11px;font-weight:650}
+.stock-row>span{font:700 11px var(--mono)}
+.stock-qty-input{width:54px;padding:4px 6px;border:1px solid #c9c4b5;border-radius:5px;background:#fff;color:#171817;font:700 11px var(--mono);text-align:center}
+.compat-models{display:flex;flex-wrap:wrap;gap:4px}
+.compat-models span{padding:2px 6px;border:1px solid #e3dfd2;border-radius:4px;background:#faf9f2;color:#55564e;font-size:8px;white-space:nowrap}
+.stock-toggle{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;padding:0 9px;border-radius:6px;font-size:9px;font-weight:700;white-space:nowrap}
+.stock-toggle.in-stock{border:1px solid #a7d5b5;background:#e6f5e8;color:#276b3d}
+.stock-toggle.out-stock{border:1px solid #e5b78a;background:#fff0d6;color:#9a4d1a}
+.stock-empty{padding:24px;text-align:center;color:#707168;font-size:11px;border-top:1px solid #eae8df}
+
+/* Admin / Shop Settings view */
+.admin-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(250px,.75fr);gap:18px;max-width:920px;margin:0 auto;align-items:start}
+.admin-form{padding:20px;border:1.5px solid #242522;border-radius:12px;background:#fffef9;box-shadow:0 4px 0 #2222;display:flex;flex-direction:column;gap:14px}
+.admin-field{display:flex;flex-direction:column;gap:5px}
+.admin-field label{font:700 9px var(--mono);letter-spacing:.5px;color:#5f605b;text-transform:uppercase}
+.admin-field input{padding:10px 11px;border:1px solid #bdb9ab;border-radius:7px;background:#fff;color:#171817;font-size:12px}
+.admin-field small{color:#777870;font-size:9px}
+.admin-field-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.admin-save{display:inline-flex;align-items:center;justify-content:center;gap:6px;align-self:flex-start;margin-top:4px;padding:10px 16px;border:0;border-radius:7px;background:#36a366;color:#fff;font-size:11px;font-weight:700;box-shadow:0 3px 0 #236e44}
+.admin-save:hover{background:#2d9259}
+.admin-preview-card{padding:20px;border:1.5px solid #242522;border-radius:12px;background:#f4f2eb;box-shadow:0 4px 0 #2222;text-align:center;display:flex;flex-direction:column;align-items:center;gap:7px}
+.admin-preview-card>span{font:700 8px var(--mono);letter-spacing:.7px;color:#b3652f}
+.admin-preview-card h3{margin:2px 0 0;font:700 18px var(--serif)}
+.admin-preview-card p{margin:0;color:#5f605b;font-size:10px}
+.admin-qr-wrap{padding:10px;background:#fff;border:1px solid #d8d4c6;border-radius:9px;margin:6px 0}
+.admin-qr-wrap .qr{width:132px;height:132px;margin:0}
+.admin-preview-card b{font:700 10px var(--mono);color:#242522}
+.admin-preview-card small{color:#777870;font-size:9px;line-height:1.4}
+
+/* WhatsApp Share Preview dialog */
+.wa-dialog .payment-detail-card{display:flex;flex-direction:column;gap:12px}
+.wa-preview-box{margin:0;padding:12px;border:1px solid #e1ded4;border-radius:8px;background:#faf9f2;color:#171817;font:11px/1.5 var(--mono);white-space:pre-wrap;word-break:break-word}
+.wa-share-actions{display:flex;flex-wrap:wrap;gap:8px}
+.wa-open-btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:10px 14px;border-radius:7px;background:#36a366;color:#fff;font-size:11px;font-weight:700;text-decoration:none;box-shadow:0 3px 0 #236e44}
+.wa-open-btn:hover{background:#2d9259}
+.wa-copy-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:10px 14px;border:1.5px solid #242522;border-radius:7px;background:#fffef9;color:#171817;font-size:11px;font-weight:700}
+
+@media(max-width:860px){
+  .admin-grid{grid-template-columns:1fr}
+  .admin-field-row{grid-template-columns:1fr}
+  .stock-row{grid-template-columns:1fr 70px;gap:6px 10px}
+  .stock-row.stock-header{display:none}
+  .compat-models,.stock-toggle{grid-column:1/-1}
+}

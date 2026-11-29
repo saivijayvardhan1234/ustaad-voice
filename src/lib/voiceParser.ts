@@ -20,6 +20,22 @@ export interface ParsedLineItem {
 
 export type ParsedVoiceResult =
   | {
+      intent: 'NAVIGATE_TAB'
+      tab: 'floor' | 'parts' | 'log' | 'memory' | 'admin'
+      confidence: 'high'
+      spokenReply: string
+      summary: string
+    }
+  | {
+      intent: 'SELECT_BAY'
+      ordinal?: number
+      plate?: string
+      showHistory: boolean
+      confidence: 'high'
+      spokenReply: string
+      summary: string
+    }
+  | {
       intent: 'CREATE_JOB_CARD'
       plate: string
       vehicleModel: string
@@ -90,6 +106,42 @@ export type ParsedVoiceResult =
       summary: string
     }
 
+// Navigation tab regex — matches Hinglish / Telugu / English tab commands
+const NAVIGATE_TAB_REGEX =
+  /(?:\b(?:admin(?:\s+(?:panel|settings?|page|tab))?|shop\s+settings?|settings?|garage\s+memory|memory\s+(?:tab|vault|page|open|kholo|karo|cheyyi|choodu|jao)|(?:go\s+to|open|show|kholo|dikhao|choodu)\s+(?:garage\s+memory|memory|parts\s+runner|stock|voice\s+log|activity\s+log|workshop(?:\s+floor)?|admin|settings?)|parts\s+runner(?:\s+(?:open|kholo|karo|cheyyi|tab))?|parts\s+tab|stock\s+(?:panel|table|tab|open|kholo|cheyyi|dikhao)|voice\s+log(?:\s+(?:open|kholo|karo|cheyyi))?|activity\s+log|workshop\s+floor|workshop(?:\s+(?:open|kholo|karo|cheyyi|tab))?|floor\s+(?:open|kholo|karo|cheyyi))\b|వర్క్‌షాప్|పార్ట్స్\s*రన్నర్|గ్యారేజ్\s*మెమరీ)/i
+
+// Pure ordinal words (safe even before "di", "history", etc.) and cardinal words (require bay/bike/card/number context)
+const PURE_ORDINAL_MAP: Record<string, number> = {
+  first: 1, '1st': 1, pehla: 1, pehli: 1, pehle: 1, pahla: 1, modati: 1, modatu: 1,
+  second: 2, '2nd': 2, doosra: 2, doosri: 2, dusra: 2, dusri: 2, rendava: 2, rendovu: 2,
+  third: 3, '3rd': 3, teesra: 3, teesri: 3, tisra: 3, mudova: 3, muduva: 3,
+  fourth: 4, '4th': 4, chautha: 4, chauthi: 4, naalugava: 4,
+  fifth: 5, '5th': 5, paanchva: 5, panchva: 5, aidava: 5,
+}
+
+const CARDINAL_BAY_MAP: Record<string, number> = {
+  one: 1, ek: 1, okati: 1,
+  two: 2, rendu: 2,
+  three: 3, teen: 3, mudu: 3,
+  four: 4, char: 4, chaar: 4, naalugu: 4,
+  five: 5, panch: 5, paanch: 5, aidu: 5,
+}
+
+const PURE_ORDINAL_PATTERN = Object.keys(PURE_ORDINAL_MAP).join('|')
+const CARDINAL_BAY_PATTERN = Object.keys(CARDINAL_BAY_MAP).join('|')
+
+// Matches:
+// - Group 1: Pure ordinal + optional "di/ki/ka/bay/card/bike/number/wala/waala/one" (e.g. "first di history open cheyyi", "first di open karu", "second bike open karo")
+// - Group 2: Cardinal ONLY when followed by explicit bay/card/bike/number/wala (never matches "kar do" / "hata do")
+// - Group 3/4: "bay 2", "bay number 3", "card 1", "number 2"
+const SELECT_BAY_REGEX = new RegExp(
+  `(?:\\b(${PURE_ORDINAL_PATTERN})(?:\\s+(?:di|ki|ka|bay|card|bike|number|wala|waala|wali|one|no\\.?))?\\b|\\b(${CARDINAL_BAY_PATTERN})\\s+(?:bay|card|bike|number|wala|waala|wali|no\\.?)\\b|\\b(?:bay|card|bike)\\s*(?:number|no\\.?)?\\s*([1-5])\\b|\\b(?:number|no\\.?)\\s*([1-5])\\b)`,
+  'i',
+)
+const BAY_NAV_VERB_REGEX =
+  /\b(?:open|kholo|karu|karo|select|batao|dikhao|show|history|cheyyi|choodu|bay|card|bike|memory|record|records)\b/i
+const SHOW_HISTORY_IN_BAY = /\b(?:history|service\s+history|pichla|previous|purana|records?|vault|memory)\b/i
+
 const NOISE_MARKER_REGEX =
   /\b(?:uh+|um+|hmm+|khrr+|shhh+|noisy|noise|garbled|unclear|shayad|maybe|pata nahi)\b/i
 
@@ -159,6 +211,7 @@ function cleanCustomName(raw: string): string {
 export function parseVoiceCommand(
   rawText: string,
   activePlate?: string,
+  defaultLabourRate = 350,
 ): ParsedVoiceResult {
   const trimmed = rawText.trim()
   if (!trimmed || trimmed.length < 3) {
@@ -182,6 +235,100 @@ export function parseVoiceCommand(
   const matchedParts = findCatalogParts(trimmed)
   const vehicle = detectVehicleModel(trimmed)
   const shouldFlagOnCard = hasCardFlagSignal(trimmed)
+
+  // 0a. Navigate to a tab by voice (must come before all other checks)
+  if (
+    NAVIGATE_TAB_REGEX.test(trimmed) &&
+    !MARK_PAID_REGEX.test(normalized) &&
+    !APPROVE_ESTIMATE_REGEX.test(normalized) &&
+    !SEND_ESTIMATE_REGEX.test(normalized) &&
+    !ORDER_PARTS_REGEX.test(normalized) &&
+    !fullPlate &&
+    !fourDigits &&
+    matchedParts.length === 0 &&
+    !CREATE_CUE_REGEX.test(normalized) &&
+    !SELECT_BAY_REGEX.test(trimmed)
+  ) {
+    const lower = trimmed.toLowerCase()
+    let tab: 'floor' | 'parts' | 'log' | 'memory' | 'admin' = 'floor'
+    let tabLabel = 'Workshop Floor'
+    if (/\b(?:admin|settings?|setup|dukaan|shop\s+settings?)\b/i.test(lower)) {
+      tab = 'admin'; tabLabel = 'Admin Settings'
+    } else if (/parts?\s*runner|parts?\s*tab|\bstock\b|పార్ట్స్/i.test(lower)) {
+      tab = 'parts'; tabLabel = 'Parts Runner'
+    } else if (/voice\s*log|activity\s*log|\blog\b/i.test(lower)) {
+      tab = 'log'; tabLabel = 'Voice Log'
+    } else if (/garage\s*memory|\bmemory\b|\bvault\b|గ్యారేజ్/i.test(lower)) {
+      tab = 'memory'; tabLabel = 'Garage Memory'
+    } else if (/workshop|floor|వర్క్/i.test(lower)) {
+      tab = 'floor'; tabLabel = 'Workshop Floor'
+    }
+    return {
+      intent: 'NAVIGATE_TAB',
+      tab,
+      confidence: 'high',
+      spokenReply: `${tabLabel} khol diya.`,
+      summary: `Navigate → ${tabLabel}`,
+    }
+  }
+
+  // 0b. Select a bay by ordinal mention (e.g. "first di history open cheyyi", "first di open karu", "second bike open karo")
+  const bayMatch = SELECT_BAY_REGEX.exec(trimmed)
+  if (
+    bayMatch &&
+    BAY_NAV_VERB_REGEX.test(trimmed) &&
+    !MARK_PAID_REGEX.test(normalized) &&
+    !APPROVE_ESTIMATE_REGEX.test(normalized) &&
+    !SEND_ESTIMATE_REGEX.test(normalized) &&
+    !fullPlate &&
+    !fourDigits &&
+    matchedParts.length === 0 &&
+    !CREATE_CUE_REGEX.test(normalized)
+  ) {
+    const pureOrdinalWord = bayMatch[1]?.toLowerCase()
+    const cardinalWord = bayMatch[2]?.toLowerCase()
+    const bayNumStr = bayMatch[3] ?? bayMatch[4]
+    const ordinal = pureOrdinalWord
+      ? (PURE_ORDINAL_MAP[pureOrdinalWord] ?? null)
+      : cardinalWord
+        ? (CARDINAL_BAY_MAP[cardinalWord] ?? null)
+        : bayNumStr
+          ? Number.parseInt(bayNumStr, 10)
+          : null
+    const showHistory = SHOW_HISTORY_IN_BAY.test(trimmed)
+    if (ordinal !== null) {
+      return {
+        intent: 'SELECT_BAY',
+        ordinal,
+        showHistory,
+        confidence: 'high',
+        spokenReply: `Bay ${ordinal} select kar diya${showHistory ? ' — history dikh rahi hai' : ''}.`,
+        summary: `Select bay ${ordinal}${showHistory ? ' + history' : ''}`,
+      }
+    }
+  }
+
+  // 0c. Plate-targeted bay select (e.g. "4421 open karo", "TS 09 4421 history batao")
+  if (
+    (fourDigits ?? fullPlate) &&
+    /\b(?:open|kholo|karu|select|batao|history|dikhao|show|cheyyi|choodu|memory|records?)\b/i.test(trimmed) &&
+    matchedParts.length === 0 &&
+    !CREATE_CUE_REGEX.test(normalized) &&
+    !MARK_PAID_REGEX.test(normalized) &&
+    !APPROVE_ESTIMATE_REGEX.test(normalized) &&
+    !SEND_ESTIMATE_REGEX.test(normalized)
+  ) {
+    const plateRef = fullPlate ?? fourDigits!
+    const showHistory = SHOW_HISTORY_IN_BAY.test(trimmed)
+    return {
+      intent: 'SELECT_BAY',
+      plate: plateRef,
+      showHistory,
+      confidence: 'high',
+      spokenReply: `${plateRef} bay ${showHistory ? 'history ke saath ' : ''}open kar diya.`,
+      summary: `Select bay ${plateRef}${showHistory ? ' + history' : ''}`,
+    }
+  }
 
   // 1. Noisy / uncertain input check (explicit hesitation/noise markers without a clear create/recall/workflow command)
   if (
@@ -387,15 +534,19 @@ export function parseVoiceCommand(
     const items: ParsedLineItem[] =
       matchedParts.length > 0
         ? matchedParts.map((m) => {
+            const resolvedPrice =
+              m.part.id === 'general-service-labour' && !m.hasExplicitPrice
+                ? defaultLabourRate
+                : m.price
             const needsApproval =
               APPROVAL_ADDON_REGEX.test(normalized) ||
-              (m.part.category === 'part' && m.price >= 500)
+              (m.part.category === 'part' && resolvedPrice >= 500)
             const stock =
               ORDER_PARTS_REGEX.test(normalized) || Boolean(m.part.commonStockOrder)
             return {
               name: m.part.name,
               detail: m.part.detail,
-              price: m.price,
+              price: resolvedPrice,
               category: m.part.category,
               needsApproval,
               stock: m.part.category === 'part' ? stock : false,
@@ -405,7 +556,7 @@ export function parseVoiceCommand(
             {
               name: 'General Service Labour',
               detail: 'Created by voice command',
-              price: extractSpokenPrice(trimmed) ?? 350,
+              price: extractSpokenPrice(trimmed) ?? defaultLabourRate,
               category: 'labour',
               needsApproval: false,
               stock: false,
@@ -450,15 +601,19 @@ export function parseVoiceCommand(
     const isExplicitAddon = APPROVAL_ADDON_REGEX.test(normalized)
     const isOrderRequested = ORDER_PARTS_REGEX.test(normalized)
     const items: ParsedLineItem[] = matchedParts.map((m) => {
+      const resolvedPrice =
+        m.part.id === 'general-service-labour' && !m.hasExplicitPrice
+          ? defaultLabourRate
+          : m.price
       const needsApproval =
-        isExplicitAddon || (m.part.category === 'part' && m.price >= 500)
+        isExplicitAddon || (m.part.category === 'part' && resolvedPrice >= 500)
       const stock =
         m.part.category === 'part' &&
         (isOrderRequested || Boolean(m.part.commonStockOrder))
       return {
         name: m.part.name,
         detail: needsApproval ? 'Added mid-repair · Needs approval' : m.part.detail,
-        price: m.price,
+        price: resolvedPrice,
         category: m.part.category,
         needsApproval,
         stock,
