@@ -1011,20 +1011,6 @@ export default function Page() {
       }
       pendingRemoteNoticeRef.current = estimateNotice
       setLiveRelayNotice(estimateNotice)
-      try {
-        window.localStorage.setItem(STORAGE_KEYS.notice, JSON.stringify(estimateNotice))
-        bcRef.current?.postMessage({
-          type: 'sync',
-          tabUuid: tabUuidRef.current,
-          jobs,
-          activity,
-          settings: shopSettings,
-          stock: stockInventory,
-          remoteNotice: estimateNotice,
-        })
-      } catch {
-        // Ignore sync fallback errors
-      }
       const webhook = shopSettings.webhookUrl?.trim()
       if (webhook && /^https?:\/\//i.test(webhook)) {
         void fetch(webhook, {
@@ -1059,7 +1045,7 @@ export default function Page() {
         window.open(waUrl, '_blank', 'noopener,noreferrer')
       }
     },
-    [activity, jobs, shopSettings, stockInventory],
+    [shopSettings],
   )
 
   const isPartOutInStock = useCallback(
@@ -1081,6 +1067,7 @@ export default function Page() {
         setActivity(initialLog)
         setSessionPaidPlates([])
         setUndoStack([])
+        setLiveRelayNotice(null)
         setFlashRow(null)
         setSelected(0)
         setMemory(false)
@@ -1192,10 +1179,24 @@ export default function Page() {
         }
 
       let carriedTargetJob: { job: Job; activeIdx: number } | null = null
-      const addedBillByPlate = new Map<string, number>()
+      const mutatedJobById = new Map<string, Job>()
       const createdJobByPlate = new Map<string, Job>()
       const feedbackParts: string[] = []
       let lastSpokenReply = ''
+
+      const latestJob = (candidate: Job): Job => mutatedJobById.get(candidate.id) ?? candidate
+
+      const applyLocalJobMutation = (
+        baseJob: Job,
+        activeIdx: number,
+        updater: (j: Job) => Job,
+      ): Job => {
+        const nextJob = updater(latestJob(baseJob))
+        mutatedJobById.set(baseJob.id, nextJob)
+        carriedTargetJob = { job: nextJob, activeIdx }
+        updateJobById(baseJob.id, updater)
+        return nextJob
+      }
 
       const resolveTarget = (
         plateQuery?: string,
@@ -1207,27 +1208,32 @@ export default function Page() {
           const created = Array.from(createdJobByPlate.values()).find((j) =>
             j.plate.replace(/\s+/g, '').toLowerCase().includes(clean),
           )
-          if (created) return { job: created, activeIdx: 0 }
+          if (created) return { job: latestJob(created), activeIdx: 0 }
           const idx = floorJobs.findIndex((j) =>
             j.plate.replace(/\s+/g, '').toLowerCase().includes(clean),
           )
-          if (idx >= 0) return { job: floorJobs[idx], activeIdx: idx }
+          if (idx >= 0) return { job: latestJob(floorJobs[idx]), activeIdx: idx }
         }
         if (customerQuery) {
           const cq = customerQuery.toLowerCase()
-          const idx = floorJobs.findIndex((j) => j.customer.toLowerCase().includes(cq))
-          if (idx >= 0) return { job: floorJobs[idx], activeIdx: idx }
+          const idx = floorJobs.findIndex((j) => latestJob(j).customer.toLowerCase().includes(cq))
+          if (idx >= 0) return { job: latestJob(floorJobs[idx]), activeIdx: idx }
         }
         if (modelQuery) {
           const mq = modelQuery.toLowerCase()
           const brand = mq.split(/\s+/).pop() ?? mq
           const idx = floorJobs.findIndex(
-            (j) => j.model.toLowerCase().includes(mq) || j.model.toLowerCase().includes(brand),
+            (j) =>
+              latestJob(j).model.toLowerCase().includes(mq) ||
+              latestJob(j).model.toLowerCase().includes(brand),
           )
-          if (idx >= 0) return { job: floorJobs[idx], activeIdx: idx }
+          if (idx >= 0) return { job: latestJob(floorJobs[idx]), activeIdx: idx }
         }
-        if (carriedTargetJob) return carriedTargetJob
-        return findActiveJob(plateQuery)
+        if (carriedTargetJob) {
+          return { job: latestJob(carriedTargetJob.job), activeIdx: carriedTargetJob.activeIdx }
+        }
+        const fallback = findActiveJob(plateQuery)
+        return fallback ? { job: latestJob(fallback.job), activeIdx: fallback.activeIdx } : null
       }
 
       for (const parsed of commands) {
@@ -1521,11 +1527,13 @@ export default function Page() {
           }
 
           case 'CONFIRM_ROW_ACTION': {
-            const targetJob = carriedTargetJob?.job ?? job
-            if (!targetJob) {
+            const rawTargetJob = carriedTargetJob?.job ?? job
+            if (!rawTargetJob) {
               feedbackParts.push('No active bay selected')
               break
             }
+            const targetJob = latestJob(rawTargetJob)
+            const targetIdx = carriedTargetJob?.activeIdx ?? activeJobIndex
             const confirmIdx = targetJob.items.findIndex((i) => i.status === 'confirm')
             if (confirmIdx < 0) {
               feedbackParts.push(`No uncertain price row pending on ${targetJob.plate}`)
@@ -1535,7 +1543,7 @@ export default function Page() {
             pushUndoSnapshot(jobs)
             const targetRow = targetJob.items[confirmIdx]
             if (parsed.rowOp === 'CONFIRM') {
-              updateJobById(targetJob.id, (j) => ({
+              applyLocalJobMutation(targetJob, targetIdx, (j) => ({
                 ...j,
                 items: j.items.map((line, i) =>
                   i === confirmIdx
@@ -1546,7 +1554,7 @@ export default function Page() {
               addActivity('Price confirmed (voice)', `${targetRow.name} · ${targetJob.plate}`)
               feedbackParts.push(`Confirmed ${targetRow.name} (${money(targetRow.price)}) on ${targetJob.plate}`)
             } else {
-              updateJobById(targetJob.id, (j) => ({
+              applyLocalJobMutation(targetJob, targetIdx, (j) => ({
                 ...j,
                 items: j.items.filter((_, i) => i !== confirmIdx),
               }))
@@ -1589,9 +1597,10 @@ export default function Page() {
               if (!active) {
                 feedbackParts.push('No active bike bay selected')
               } else {
-                const bill = total(active) + (addedBillByPlate.get(active.plate) ?? 0)
+                const resolvedActive = latestJob(active)
+                const bill = total(resolvedActive)
                 const idx = target?.activeIdx ?? activeJobIndex
-                const summaryText = `Bay ${String(idx + 1).padStart(2, '0')}: ${active.customer} (${active.model} · ${active.plate}) — ${active.items.length} items, total ${bill} rupees`
+                const summaryText = `Bay ${String(idx + 1).padStart(2, '0')}: ${resolvedActive.customer} (${resolvedActive.model} · ${resolvedActive.plate}) — ${resolvedActive.items.length} items, total ${bill} rupees`
                 feedbackParts.push(summaryText)
                 lastSpokenReply = summaryText
               }
@@ -1721,15 +1730,14 @@ export default function Page() {
               feedbackParts.push('Create or select an active bike card first')
               break
             }
-            carriedTargetJob = target
-            updateJobById(target.job.id, (j) => ({
+            const updatedJob = applyLocalJobMutation(target.job, target.activeIdx, (j) => ({
               ...j,
               customerPhone: parsed.phone,
             }))
             setView('floor')
             setSelected(target.activeIdx)
-            addActivity('Customer phone saved', `${parsed.phone} · ${target.job.plate}`)
-            feedbackParts.push(`Phone ${parsed.phone} → Bay ${String(target.activeIdx + 1).padStart(2, '0')} (${target.job.plate})`)
+            addActivity('Customer phone saved', `${parsed.phone} · ${updatedJob.plate}`)
+            feedbackParts.push(`Phone ${parsed.phone} → Bay ${String(target.activeIdx + 1).padStart(2, '0')} (${updatedJob.plate})`)
             lastSpokenReply = parsed.spokenReply
             break
           }
@@ -1744,16 +1752,15 @@ export default function Page() {
               feedbackParts.push('Create or select an active bike card first')
               break
             }
-            carriedTargetJob = target
-            updateJobById(target.job.id, (j) => ({
+            const updatedJob = applyLocalJobMutation(target.job, target.activeIdx, (j) => ({
               ...j,
               customer: parsed.customerName,
               initials: computeInitials(parsed.customerName),
             }))
             setView('floor')
             setSelected(target.activeIdx)
-            addActivity('Customer name updated', `${parsed.customerName} · ${target.job.plate}`)
-            feedbackParts.push(`Customer: ${parsed.customerName} → Bay ${String(target.activeIdx + 1).padStart(2, '0')} (${target.job.plate})`)
+            addActivity('Customer name updated', `${parsed.customerName} · ${updatedJob.plate}`)
+            feedbackParts.push(`Customer: ${parsed.customerName} → Bay ${String(target.activeIdx + 1).padStart(2, '0')} (${updatedJob.plate})`)
             lastSpokenReply = parsed.spokenReply
             break
           }
@@ -1768,15 +1775,14 @@ export default function Page() {
               feedbackParts.push('Create or select an active bike card first')
               break
             }
-            carriedTargetJob = target
-            updateJobById(target.job.id, (j) => ({
+            const updatedJob = applyLocalJobMutation(target.job, target.activeIdx, (j) => ({
               ...j,
               deadline: parsed.deadline,
             }))
             setView('floor')
             setSelected(target.activeIdx)
-            addActivity('Delivery deadline set', `${parsed.deadline} · ${target.job.plate}`)
-            feedbackParts.push(`Deadline: ${parsed.deadline} → Bay ${String(target.activeIdx + 1).padStart(2, '0')} (${target.job.plate})`)
+            addActivity('Delivery deadline set', `${parsed.deadline} · ${updatedJob.plate}`)
+            feedbackParts.push(`Deadline: ${parsed.deadline} → Bay ${String(target.activeIdx + 1).padStart(2, '0')} (${updatedJob.plate})`)
             lastSpokenReply = parsed.spokenReply
             break
           }
@@ -1787,8 +1793,7 @@ export default function Page() {
               (j) => j.plate.replace(/\s+/g, '').toLowerCase() === normalizedTarget,
             )
             if (existingFloorIdx >= 0) {
-              const existingJob = floorJobs[existingFloorIdx]
-              carriedTargetJob = { job: existingJob, activeIdx: existingFloorIdx }
+              const existingJob = latestJob(floorJobs[existingFloorIdx])
               const incomingItems: LineItem[] = parsed.items.map((item) => ({
                 name: item.name,
                 detail: item.detail,
@@ -1800,15 +1805,13 @@ export default function Page() {
                     ? item.stock || isPartOutInStock(item.name) || undefined
                     : undefined,
               }))
-              let delta = 0
-              updateJobById(existingJob.id, (j) => {
+              applyLocalJobMutation(existingJob, existingFloorIdx, (j) => {
                 const nextItems = [...j.items]
                 for (const inc of incomingItems) {
                   const matchIdx = nextItems.findIndex((cur) =>
                     matchItemByHint(cur.name, inc.name, cur.category),
                   )
                   if (matchIdx >= 0) {
-                    delta += inc.price - nextItems[matchIdx].price
                     nextItems[matchIdx] = {
                       ...nextItems[matchIdx],
                       price: inc.price,
@@ -1816,7 +1819,6 @@ export default function Page() {
                       stock: inc.stock ?? nextItems[matchIdx].stock,
                     }
                   } else {
-                    delta += inc.price
                     nextItems.push(inc)
                   }
                 }
@@ -1829,10 +1831,6 @@ export default function Page() {
                   items: nextItems,
                 }
               })
-              addedBillByPlate.set(
-                existingJob.plate,
-                (addedBillByPlate.get(existingJob.plate) ?? 0) + delta,
-              )
               setSelected(existingFloorIdx)
               setView('floor')
               if (incomingItems[0]) triggerRowFlash(existingJob.plate, incomingItems[0].name)
@@ -1866,6 +1864,7 @@ export default function Page() {
               items: newItems,
             }
             createdJobByPlate.set(newJob.plate, newJob)
+            mutatedJobById.set(newJob.id, newJob)
             carriedTargetJob = { job: newJob, activeIdx: 0 }
             setJobs((prev) => [newJob, ...prev])
             setSelected(0)
@@ -1952,12 +1951,7 @@ export default function Page() {
             if (itemIdx < 0) itemIdx = 0
 
             const targetItem = targetJob.items[itemIdx]
-            const delta = parsed.newPrice - targetItem.price
-            addedBillByPlate.set(
-              targetJob.plate,
-              (addedBillByPlate.get(targetJob.plate) ?? 0) + delta,
-            )
-            updateJobById(targetJob.id, (j) => ({
+            applyLocalJobMutation(targetJob, target.activeIdx, (j) => ({
               ...j,
               items: j.items.map((item, i) =>
                 i === itemIdx
@@ -2000,7 +1994,7 @@ export default function Page() {
             )
             if (itemIdx >= 0) {
               const removed = targetJob.items[itemIdx]
-              const targetBill = total(targetJob) + (addedBillByPlate.get(targetJob.plate) ?? 0)
+              const targetBill = total(targetJob)
               setSelected(target.activeIdx)
               setView('floor')
               setPendingVoiceConfirm({
@@ -2032,12 +2026,10 @@ export default function Page() {
               feedbackParts.push('Create or select an active bike card first')
               break
             }
-            carriedTargetJob = target
             const targetJob = target.job
             let updatedExistingLabour = false
             let flashedName = parsed.items[0]?.name ?? ''
-            let delta = 0
-            updateJobById(targetJob.id, (j) => {
+            applyLocalJobMutation(targetJob, target.activeIdx, (j) => {
               const nextItems = [...j.items]
               for (const item of parsed.items) {
                 if (item.category === 'labour' || item.name === 'General Service Labour') {
@@ -2049,7 +2041,6 @@ export default function Page() {
                   if (labourIdx >= 0) {
                     updatedExistingLabour = true
                     flashedName = nextItems[labourIdx].name
-                    delta += item.price - nextItems[labourIdx].price
                     nextItems[labourIdx] = {
                       ...nextItems[labourIdx],
                       price: item.price,
@@ -2058,7 +2049,6 @@ export default function Page() {
                     continue
                   }
                 }
-                delta += item.price
                 nextItems.push({
                   name: item.name,
                   detail: item.detail,
@@ -2080,10 +2070,6 @@ export default function Page() {
                 items: nextItems,
               }
             })
-            addedBillByPlate.set(
-              targetJob.plate,
-              (addedBillByPlate.get(targetJob.plate) ?? 0) + delta,
-            )
             setView('floor')
             setSelected(target.activeIdx)
             if (flashedName) triggerRowFlash(targetJob.plate, flashedName)
@@ -2108,10 +2094,8 @@ export default function Page() {
               feedbackParts.push('No active bike card for parts order')
               break
             }
-            carriedTargetJob = target
             const targetJob = target.job
-            let delta = 0
-            updateJobById(targetJob.id, (j) => {
+            applyLocalJobMutation(targetJob, target.activeIdx, (j) => {
               const updated = [...j.items]
               for (const part of parsed.parts) {
                 const existingIdx = updated.findIndex((i) =>
@@ -2124,7 +2108,6 @@ export default function Page() {
                     ordered: false,
                   }
                 } else {
-                  delta += part.price
                   updated.push({
                     name: part.name,
                     detail: part.detail,
@@ -2137,10 +2120,6 @@ export default function Page() {
               }
               return { ...j, items: updated }
             })
-            addedBillByPlate.set(
-              targetJob.plate,
-              (addedBillByPlate.get(targetJob.plate) ?? 0) + delta,
-            )
             setSelected(target.activeIdx)
             if (parsed.parts[0]) triggerRowFlash(targetJob.plate, parsed.parts[0].name)
             addActivity('Parts added to runner', withPlateOnce(parsed.summary, targetJob.plate))
@@ -2163,15 +2142,18 @@ export default function Page() {
             }
             carriedTargetJob = target
             const targetJob = target.job
-            const targetBill = total(targetJob) + (addedBillByPlate.get(targetJob.plate) ?? 0)
+            const targetBill = total(targetJob)
             if (parsed.action === 'SEND_ESTIMATE') {
-              updateJobById(targetJob.id, (j) => ({
+              const updatedTargetJob = applyLocalJobMutation(targetJob, target.activeIdx, (j) => ({
                 ...j,
                 status: j.status === 'Draft' ? 'Pending Approval' : j.status,
               }))
               setSelected(target.activeIdx)
-              addActivity('Estimate sent', `WhatsApp estimate · ${targetJob.customer} · ${targetJob.plate}`)
-              openWhatsAppShareModal(targetJob, false)
+              addActivity(
+                'Estimate sent',
+                `WhatsApp estimate · ${updatedTargetJob.customer} · ${updatedTargetJob.plate}`,
+              )
+              openWhatsAppShareModal(updatedTargetJob, false)
               feedbackParts.push(parsed.spokenReply)
               lastSpokenReply = parsed.spokenReply
             } else if (parsed.action === 'APPROVE_ESTIMATE') {
@@ -2210,7 +2192,8 @@ export default function Page() {
 
           case 'UNCERTAIN_INPUT': {
             if (parsed.shouldFlagOnCard && job) {
-              updateJobById(job.id, (j) => ({
+              const activeCard = latestJob(job)
+              applyLocalJobMutation(activeCard, activeJobIndex, (j) => ({
                 ...j,
                 items: [
                   ...j.items,
@@ -2224,10 +2207,10 @@ export default function Page() {
               }))
               setView('floor')
               setSelected(activeJobIndex)
-              triggerRowFlash(job.plate, parsed.suggestedName)
-              addActivity('Uncertain input flagged', withPlateOnce(parsed.summary, job.plate))
+              triggerRowFlash(activeCard.plate, parsed.suggestedName)
+              addActivity('Uncertain input flagged', withPlateOnce(parsed.summary, activeCard.plate))
               feedbackParts.push(
-                `Flagged on Bay ${String(activeJobIndex + 1).padStart(2, '0')} (${job.plate}): ${parsed.suggestedName}`,
+                `Flagged on Bay ${String(activeJobIndex + 1).padStart(2, '0')} (${activeCard.plate}): ${parsed.suggestedName}`,
               )
               lastSpokenReply = parsed.spokenReply
             } else {

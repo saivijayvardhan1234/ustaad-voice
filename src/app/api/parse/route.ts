@@ -33,6 +33,90 @@ const VALID_CLOUD_INTENTS = new Set([
   'VOICE_DOCK_ACTION',
 ])
 
+const VALID_TABS = new Set(['floor', 'parts', 'log', 'memory', 'admin'])
+const VALID_COLORS = new Set(['orange', 'blue', 'green'])
+const VALID_WORKFLOW_ACTIONS = new Set(['SEND_ESTIMATE', 'APPROVE_ESTIMATE', 'MARK_PAID'])
+const VALID_UI_ACTIONS = new Set([
+  'NEXT_BAY',
+  'PREV_BAY',
+  'OPEN_PAY',
+  'CLOSE_MODAL',
+  'OPEN_LIVE_CUSTOMER',
+  'OPEN_HELP',
+  'PRINT_RECEIPT',
+  'EXPORT_KHATA',
+])
+const VALID_STOCK_OPS = new Set(['ADD_PART', 'UPDATE_PRICE', 'UPDATE_QTY', 'SET_STATUS', 'FILTER'])
+const VALID_ADMIN_OPS = new Set([
+  'SET_UPI',
+  'SET_SHOP_NAME',
+  'SET_DEFAULT_LABOUR',
+  'SET_MECH_NAME',
+  'SET_WHATSAPP',
+])
+const VALID_RUNNER_OPS = new Set(['READ_LIST', 'MARK_ALL_ORDERED', 'COPY_ORDER'])
+const VALID_MEMORY_OPS = new Set([
+  'FILTER',
+  'SEARCH',
+  'EXPAND_RECORD',
+  'COLLAPSE_RECORD',
+  'RESET_DEMO',
+])
+const VALID_MEMORY_FILTERS = new Set([
+  'All Records',
+  'Active Bays',
+  'Paid Bills',
+  'Past Service History',
+])
+const VALID_ROW_OPS = new Set(['CONFIRM', 'REJECT'])
+const VALID_DOCK_OPS = new Set(['SET_LANGUAGE', 'SET_VOICE_MODE', 'SET_TTS'])
+const VALID_LANGUAGES = new Set(['Auto', 'Hindi', 'Telugu', 'English'])
+const VALID_VOICE_MODES = new Set(['wake', 'direct'])
+const VALID_SUMMARY_SCOPES = new Set(['ACTIVE_BILL', 'DAILY_KHATA'])
+
+function isNonEmptyStr(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function isFiniteNum(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function sanitizeLineItems(rawItems: unknown): Array<{
+  name: string
+  detail: string
+  price: number
+  category: 'part' | 'labour'
+  needsApproval: boolean
+  stock: boolean
+}> | null {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) return null
+  const out: Array<{
+    name: string
+    detail: string
+    price: number
+    category: 'part' | 'labour'
+    needsApproval: boolean
+    stock: boolean
+  }> = []
+  for (const item of rawItems) {
+    if (!item || typeof item !== 'object') return null
+    const row = item as Record<string, unknown>
+    if (!isNonEmptyStr(row.name) || !isFiniteNum(row.price) || row.price < 0) {
+      return null
+    }
+    out.push({
+      name: row.name.trim(),
+      detail: isNonEmptyStr(row.detail) ? row.detail.trim() : 'Added by Hybrid AI',
+      price: Math.round(row.price),
+      category: row.category === 'labour' ? 'labour' : 'part',
+      needsApproval: typeof row.needsApproval === 'boolean' ? row.needsApproval : false,
+      stock: typeof row.stock === 'boolean' ? row.stock : false,
+    })
+  }
+  return out
+}
+
 function sanitizeCloudResult(raw: unknown): ParsedVoiceResult | null {
   if (!raw || typeof raw !== 'object') return null
   const obj = raw as Record<string, unknown>
@@ -40,20 +124,158 @@ function sanitizeCloudResult(raw: unknown): ParsedVoiceResult | null {
     return null
   }
   const conf = obj.confidence === 'high' || obj.confidence === 'medium' ? obj.confidence : 'medium'
-  const spokenReply =
-    typeof obj.spokenReply === 'string' && obj.spokenReply.trim()
-      ? obj.spokenReply.trim()
-      : 'Command processed by Hybrid AI.'
-  const summary =
-    typeof obj.summary === 'string' && obj.summary.trim()
-      ? obj.summary.trim()
-      : spokenReply
-  return {
-    ...(obj as Record<string, unknown>),
-    confidence: conf,
-    spokenReply,
-    summary,
-  } as unknown as ParsedVoiceResult
+  const spokenReply = isNonEmptyStr(obj.spokenReply)
+    ? obj.spokenReply.trim()
+    : 'Command processed by Hybrid AI.'
+  const summary = isNonEmptyStr(obj.summary) ? obj.summary.trim() : spokenReply
+  const base = { ...obj, confidence: conf, spokenReply, summary }
+
+  switch (obj.intent) {
+    case 'NAVIGATE_TAB':
+      return typeof obj.tab === 'string' && VALID_TABS.has(obj.tab)
+        ? (base as unknown as ParsedVoiceResult)
+        : null
+
+    case 'SELECT_BAY': {
+      const hasSelector =
+        obj.selectLast === true ||
+        isFiniteNum(obj.ordinal) ||
+        isFiniteNum(obj.bayIndex) ||
+        isNonEmptyStr(obj.plate) ||
+        isNonEmptyStr(obj.targetPlate) ||
+        isNonEmptyStr(obj.modelQuery) ||
+        isNonEmptyStr(obj.targetModel) ||
+        isNonEmptyStr(obj.customerQuery) ||
+        isNonEmptyStr(obj.targetCustomer)
+      if (!hasSelector) return null
+      return {
+        ...base,
+        showHistory: typeof obj.showHistory === 'boolean' ? obj.showHistory : false,
+      } as unknown as ParsedVoiceResult
+    }
+
+    case 'SET_CUSTOMER_PHONE':
+      return isNonEmptyStr(obj.phone) ? (base as unknown as ParsedVoiceResult) : null
+
+    case 'SET_CUSTOMER_NAME':
+      return isNonEmptyStr(obj.customerName) ? (base as unknown as ParsedVoiceResult) : null
+
+    case 'SET_DEADLINE':
+      return isNonEmptyStr(obj.deadline) ? (base as unknown as ParsedVoiceResult) : null
+
+    case 'CREATE_JOB_CARD': {
+      const items = sanitizeLineItems(obj.items)
+      if (!isNonEmptyStr(obj.plate) || !isNonEmptyStr(obj.vehicleModel) || !items) {
+        return null
+      }
+      return {
+        ...base,
+        plate: obj.plate.trim(),
+        vehicleModel: obj.vehicleModel.trim(),
+        color:
+          typeof obj.color === 'string' && VALID_COLORS.has(obj.color) ? obj.color : 'orange',
+        items,
+      } as unknown as ParsedVoiceResult
+    }
+
+    case 'ADD_ITEM': {
+      const items = sanitizeLineItems(obj.items)
+      return items ? ({ ...base, items } as unknown as ParsedVoiceResult) : null
+    }
+
+    case 'ORDER_PARTS': {
+      const parts = sanitizeLineItems(obj.parts)
+      return parts ? ({ ...base, parts } as unknown as ParsedVoiceResult) : null
+    }
+
+    case 'UPDATE_PRICE':
+      return isFiniteNum(obj.newPrice) && obj.newPrice >= 0
+        ? (base as unknown as ParsedVoiceResult)
+        : null
+
+    case 'REMOVE_ITEM':
+      return isNonEmptyStr(obj.targetName) ? (base as unknown as ParsedVoiceResult) : null
+
+    case 'WORKFLOW_ACTION':
+      return typeof obj.action === 'string' && VALID_WORKFLOW_ACTIONS.has(obj.action)
+        ? (base as unknown as ParsedVoiceResult)
+        : null
+
+    case 'VOICE_UI_ACTION':
+      return typeof obj.uiAction === 'string' && VALID_UI_ACTIONS.has(obj.uiAction)
+        ? (base as unknown as ParsedVoiceResult)
+        : null
+
+    case 'STOCK_ACTION': {
+      if (typeof obj.stockOp !== 'string' || !VALID_STOCK_OPS.has(obj.stockOp)) return null
+      if (obj.stockOp === 'ADD_PART' && !isNonEmptyStr(obj.partName)) return null
+      if (obj.stockOp === 'UPDATE_PRICE' && !isFiniteNum(obj.price)) return null
+      if (obj.stockOp === 'UPDATE_QTY' && !isFiniteNum(obj.qty)) return null
+      if (obj.stockOp === 'SET_STATUS' && typeof obj.inStock !== 'boolean') return null
+      return base as unknown as ParsedVoiceResult
+    }
+
+    case 'ADMIN_ACTION': {
+      if (typeof obj.adminOp !== 'string' || !VALID_ADMIN_OPS.has(obj.adminOp)) return null
+      if (obj.adminOp === 'SET_UPI' && !isNonEmptyStr(obj.upiId)) return null
+      if (obj.adminOp === 'SET_SHOP_NAME' && !isNonEmptyStr(obj.shopName)) return null
+      if (obj.adminOp === 'SET_DEFAULT_LABOUR' && !isFiniteNum(obj.defaultLabourRate)) return null
+      if (obj.adminOp === 'SET_MECH_NAME' && !isNonEmptyStr(obj.mechName)) return null
+      if (obj.adminOp === 'SET_WHATSAPP' && !isNonEmptyStr(obj.whatsapp)) return null
+      return base as unknown as ParsedVoiceResult
+    }
+
+    case 'RUNNER_ACTION':
+      return typeof obj.runnerOp === 'string' && VALID_RUNNER_OPS.has(obj.runnerOp)
+        ? (base as unknown as ParsedVoiceResult)
+        : null
+
+    case 'MEMORY_ACTION': {
+      if (typeof obj.memoryOp !== 'string' || !VALID_MEMORY_OPS.has(obj.memoryOp)) return null
+      if (
+        obj.memoryOp === 'FILTER' &&
+        (typeof obj.filter !== 'string' || !VALID_MEMORY_FILTERS.has(obj.filter))
+      ) {
+        return null
+      }
+      return base as unknown as ParsedVoiceResult
+    }
+
+    case 'CONFIRM_ROW_ACTION':
+      return typeof obj.rowOp === 'string' && VALID_ROW_OPS.has(obj.rowOp)
+        ? (base as unknown as ParsedVoiceResult)
+        : null
+
+    case 'VOICE_DOCK_ACTION': {
+      if (typeof obj.dockOp !== 'string' || !VALID_DOCK_OPS.has(obj.dockOp)) return null
+      if (
+        obj.dockOp === 'SET_LANGUAGE' &&
+        (typeof obj.language !== 'string' || !VALID_LANGUAGES.has(obj.language))
+      ) {
+        return null
+      }
+      if (
+        obj.dockOp === 'SET_VOICE_MODE' &&
+        (typeof obj.voiceMode !== 'string' || !VALID_VOICE_MODES.has(obj.voiceMode))
+      ) {
+        return null
+      }
+      if (obj.dockOp === 'SET_TTS' && typeof obj.ttsEnabled !== 'boolean') return null
+      return base as unknown as ParsedVoiceResult
+    }
+
+    case 'READ_SUMMARY':
+      return typeof obj.scope === 'string' && VALID_SUMMARY_SCOPES.has(obj.scope)
+        ? (base as unknown as ParsedVoiceResult)
+        : null
+
+    case 'RECALL_HISTORY':
+    case 'UNDO_LAST':
+      return base as unknown as ParsedVoiceResult
+
+    default:
+      return null
+  }
 }
 
 export async function GET() {
