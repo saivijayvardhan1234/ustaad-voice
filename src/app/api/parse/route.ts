@@ -59,7 +59,7 @@ export async function POST(request: Request) {
       'Extract structured workshop intent JSON for an Indian two-wheeler mechanic command.',
       `Active vehicle plate: ${activePlate ?? 'none'}.`,
       `Command: "${text}".`,
-      'Return JSON with keys: intent (CREATE_JOB_CARD|RECALL_HISTORY|UPDATE_PRICE|REMOVE_ITEM|ADD_ITEM|ORDER_PARTS|WORKFLOW_ACTION|UNCERTAIN_INPUT), summary (string), spokenReply (short Hinglish string).',
+      'Return JSON with keys: intent (NAVIGATE_TAB|SELECT_BAY|SET_CUSTOMER_PHONE|CREATE_JOB_CARD|RECALL_HISTORY|UPDATE_PRICE|REMOVE_ITEM|ADD_ITEM|ORDER_PARTS|WORKFLOW_ACTION|UNCERTAIN_INPUT), summary (string), spokenReply (short Hinglish string).',
     ].join(' ')
 
     const response = await fetch(endpoint, {

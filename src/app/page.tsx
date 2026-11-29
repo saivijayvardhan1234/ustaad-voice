@@ -1,19 +1,20 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Bike, Check, CheckCircle2, CircleHelp, Clock3, Copy, History, MessageCircle, Mic, Package, Plus, Radio, RotateCcw, Send, Settings, ShoppingBag, Sparkles, Volume2, VolumeX, Wrench, X } from 'lucide-react'
+import { ArrowRight, Bike, Check, CheckCircle2, CircleHelp, Clock3, Copy, ExternalLink, History, MessageCircle, Mic, Package, Phone, Plus, Radio, RotateCcw, Send, Settings, ShoppingBag, Sparkles, Trash2, Volume2, VolumeX, Wrench, X } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { parseVoiceCommand } from '@/lib/voiceParser'
-import { PARTS_CATALOG } from '@/lib/partsCatalog'
+import { PARTS_CATALOG, type LiveStockPartEntry } from '@/lib/partsCatalog'
 import { useVoiceIO, VOICE_LANGUAGE_LOCALE, type VoiceLanguage } from '@/hooks/useVoiceIO'
 
 type LineItem = { name: string; detail: string; price: number; category?: 'part' | 'labour'; status?: 'approval' | 'confirm'; stock?: boolean; ordered?: boolean }
-type Job = { plate: string; model: string; customer: string; initials: string; status: 'Pending Approval' | 'Draft' | 'Approved'; items: LineItem[]; km: string; color: string; visit: string; paid?: boolean; paidAt?: string }
+type Job = { plate: string; model: string; customer: string; customerPhone?: string; initials: string; status: 'Pending Approval' | 'Draft' | 'Approved'; items: LineItem[]; km: string; color: string; visit: string; paid?: boolean; paidAt?: string }
 type LogEntry = { time: string; title: string; text: string }
 type MemoryFilter = 'All Records' | 'Active Bays' | 'Paid Bills' | 'Past Service History'
 type ShopSettings = { upiId: string; shopName: string; mechName: string; whatsapp: string; defaultLabourRate: number }
-type StockItem = { partId: string; name: string; qty: number; price: number; compatibleModels: string[]; inStock: boolean }
+type StockItem = { partId: string; name: string; qty: number; price: number; compatibleModels: string[]; inStock: boolean; aliases?: string[]; isCustom?: boolean }
 type WhatsappShareModal = { plate: string; customer: string; model: string; bill: number; message: string; phone: string }
+type RemoteNotice = { kind: 'CUSTOMER_APPROVED' | 'CUSTOMER_PAID'; plate: string; bill: number; ts: number }
 
 const DEFAULT_SHOP_SETTINGS: ShopSettings = {
   upiId: 'balajiworks@upi',
@@ -29,6 +30,7 @@ const STORAGE_KEYS = {
   selected: 'ustaadvoice:selected:v1',
   settings: 'ustaadvoice:settings:v1',
   stock: 'ustaadvoice:stock:v1',
+  notice: 'ustaadvoice:notice:v1',
 } as const
 
 // Compatible models per catalog part ID (for Stock & Bike-Compatibility panel)
@@ -86,9 +88,9 @@ const LANGUAGE_LABELS: Record<VoiceLanguage, string> = {
 const initialLog: LogEntry[] = [{ time: '4:32 PM', title: 'Added mid-repair part', text: 'Clutch Plate Kit ₹850 · TS 09 4421' }, { time: '4:18 PM', title: 'Estimate sent to customer', text: 'WhatsApp estimate · Ramesh Yadav' }, { time: '3:56 PM', title: 'Price correction', text: 'Labour 350 → 450 · MH 12 3104' }, { time: '3:22 PM', title: 'Garage memory recalled', text: 'Last oil change · TS 09 4421' }, { time: '2:48 PM', title: 'Unclear price flagged', text: '“maybe 50 rupees?” · KA 01 8820' }]
 const serviceHistory: Record<string, { lastOil: string; visits: string[] }> = { 'TS 09 4421': { lastOil: '12 Aug 2024', visits: ['12 Aug 2024 · General service, oil change & chain adjustment', '18 Mar 2024 · Clutch cable inspected'] }, 'KA 01 8820': { lastOil: '04 Jun 2024', visits: ['04 Jun 2024 · Brake service & rattle check', '15 Feb 2024 · Periodic service'] }, 'MH 12 3104': { lastOil: '22 Jul 2024', visits: ['22 Jul 2024 · Air filter replacement', '10 Apr 2024 · Oil change & tune-up'] } }
 const seedJobs: Job[] = [
-  { plate: 'TS 09 4421', model: 'Bajaj Pulsar 150', customer: 'Ramesh Yadav', initials: 'RY', status: 'Pending Approval', km: '28,450 km', color: 'orange', visit: '12 Aug 2024', items: [{ name: 'Engine oil · 20W-50', detail: '1.2 L · Motul 5100', price: 650, category: 'part', stock: false }, { name: 'Labour · General service', detail: 'Oil change, chain clean & tune', price: 400, category: 'labour' }, { name: 'Clutch Plate Kit', detail: 'Added during repair · 4:18 PM', price: 850, category: 'part', status: 'approval', stock: true }] },
-  { plate: 'KA 01 8820', model: 'Honda Activa 6G', customer: 'Priya Nair', initials: 'PN', status: 'Draft', km: '12,820 km', color: 'blue', visit: '04 Jun 2024', items: [{ name: 'Brake shoe · rear', detail: 'OEM · 1 set', price: 680, category: 'part', stock: true }, { name: 'Labour · Brake service', detail: 'Clean & adjust rear brake', price: 300, category: 'labour' }, { name: 'Rattle / noise check', detail: 'Voice note: “maybe 50 rupees?”', price: 50, category: 'labour', status: 'confirm' }] },
-  { plate: 'MH 12 3104', model: 'TVS Apache RTR 160', customer: 'Imran Shaikh', initials: 'IS', status: 'Approved', km: '19,120 km', color: 'green', visit: '22 Jul 2024', items: [{ name: 'Air filter', detail: 'TVS genuine · 1 pc', price: 280, category: 'part', stock: true }, { name: 'Labour · Filter change', detail: 'Inspect & replace', price: 400, category: 'labour' }] },
+  { plate: 'TS 09 4421', model: 'Bajaj Pulsar 150', customer: 'Ramesh Yadav', customerPhone: '9876543210', initials: 'RY', status: 'Pending Approval', km: '28,450 km', color: 'orange', visit: '12 Aug 2024', items: [{ name: 'Engine oil · 20W-50', detail: '1.2 L · Motul 5100', price: 650, category: 'part', stock: false }, { name: 'Labour · General service', detail: 'Oil change, chain clean & tune', price: 400, category: 'labour' }, { name: 'Clutch Plate Kit', detail: 'Added during repair · 4:18 PM', price: 850, category: 'part', status: 'approval', stock: true }] },
+  { plate: 'KA 01 8820', model: 'Honda Activa 6G', customer: 'Priya Nair', customerPhone: '9845012345', initials: 'PN', status: 'Draft', km: '12,820 km', color: 'blue', visit: '04 Jun 2024', items: [{ name: 'Brake shoe · rear', detail: 'OEM · 1 set', price: 680, category: 'part', stock: true }, { name: 'Labour · Brake service', detail: 'Clean & adjust rear brake', price: 300, category: 'labour' }, { name: 'Rattle / noise check', detail: 'Voice note: “maybe 50 rupees?”', price: 50, category: 'labour', status: 'confirm' }] },
+  { plate: 'MH 12 3104', model: 'TVS Apache RTR 160', customer: 'Imran Shaikh', customerPhone: '9822098765', initials: 'IS', status: 'Approved', km: '19,120 km', color: 'green', visit: '22 Jul 2024', items: [{ name: 'Air filter', detail: 'TVS genuine · 1 pc', price: 280, category: 'part', stock: true }, { name: 'Labour · Filter change', detail: 'Inspect & replace', price: 400, category: 'labour' }] },
 ]
 const total = (job: Job) => job.items.reduce((sum, item) => sum + item.price, 0)
 const money = (n: number) => `₹${n.toLocaleString('en-IN')}`
@@ -101,6 +103,18 @@ const paymentLink = (job: Job, amount: number, settings: ShopSettings) =>
   amount.toFixed(2) +
   '&cu=INR&tn=' +
   encodeURIComponent('Service ' + job.plate)
+
+function normalizeIndianWhatsApp(rawPhone?: string): string {
+  const digits = (rawPhone ?? '').replace(/\D/g, '')
+  if (!digits) return ''
+  if (digits.length === 10) return `91${digits}`
+  if (digits.length === 11 && digits.startsWith('0')) return `91${digits.slice(1)}`
+  return digits
+}
+
+function buildCustomerLivePath(plate: string): string {
+  return `/?customer=${encodeURIComponent(plate)}`
+}
 
 function buildWhatsAppMessage(job: Job, bill: number, settings: ShopSettings): string {
   const lines = [
@@ -119,8 +133,8 @@ function buildWhatsAppMessage(job: Job, bill: number, settings: ShopSettings): s
 }
 
 function buildWhatsAppUrl(phone: string, message: string): string {
-  const digits = phone.replace(/\D/g, '')
-  const base = digits ? `https://wa.me/${digits}` : 'https://wa.me/'
+  const normalizedPhone = normalizeIndianWhatsApp(phone)
+  const base = normalizedPhone ? `https://wa.me/${normalizedPhone}` : 'https://wa.me/'
   return `${base}?text=${encodeURIComponent(message)}`
 }
 
@@ -172,11 +186,34 @@ export default function Page() {
   const [shopSettings, setShopSettings] = useState<ShopSettings>(DEFAULT_SHOP_SETTINGS)
   const [stockInventory, setStockInventory] = useState<StockItem[]>([])
   const [stockQuery, setStockQuery] = useState('')
+  const [newPartOpen, setNewPartOpen] = useState(false)
+  const [newPartForm, setNewPartForm] = useState({
+    name: '',
+    price: '',
+    qty: '3',
+    compat: 'Pulsar 150, Activa 6G',
+    aliases: '',
+  })
   const [whatsappShare, setWhatsappShare] = useState<WhatsappShareModal | null>(null)
+  const [customerViewPlate, setCustomerViewPlate] = useState<string | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const tabUuidRef = useRef<string>('')
   const bcRef = useRef<BroadcastChannel | null>(null)
   const skipNextBroadcastRef = useRef(false)
+  const pendingRemoteNoticeRef = useRef<RemoteNotice | null>(null)
+
+  const liveStockEntries = useMemo<LiveStockPartEntry[]>(
+    () =>
+      stockInventory.map((s) => ({
+        id: s.partId,
+        name: s.name,
+        price: s.price,
+        inStock: s.inStock && s.qty > 0,
+        aliases: s.aliases,
+        isCustom: s.isCustom,
+      })),
+    [stockInventory],
+  )
 
   // Workshop Floor shows unpaid bikes + bikes paid during this browser session (cleared on refresh)
   const floorJobs = useMemo(
@@ -234,12 +271,16 @@ export default function Page() {
     toastTimerRef.current = window.setTimeout(() => setToast(''), 3200)
   }, [])
 
-  // Load persisted localStorage state asynchronously after mount (SSR-safe & ESLint clean)
+  // Load persisted localStorage state & ?customer= query asynchronously after mount (SSR-safe & ESLint clean)
   useEffect(() => {
     let cancelled = false
     queueMicrotask(() => {
       if (cancelled) return
       try {
+        const customerParam = new URLSearchParams(window.location.search).get('customer')
+        if (customerParam && customerParam.trim()) {
+          setCustomerViewPlate(customerParam.trim())
+        }
         const savedJobs = window.localStorage.getItem(STORAGE_KEYS.jobs)
         if (savedJobs) {
           const parsed = JSON.parse(savedJobs) as unknown
@@ -305,9 +346,17 @@ export default function Page() {
       if (stockInventory.length > 0) {
         window.localStorage.setItem(STORAGE_KEYS.stock, JSON.stringify(stockInventory))
       }
+      if (pendingRemoteNoticeRef.current) {
+        window.localStorage.setItem(
+          STORAGE_KEYS.notice,
+          JSON.stringify(pendingRemoteNoticeRef.current),
+        )
+      }
     } catch {
       // Ignore storage quota errors
     }
+    const noticeToBroadcast = pendingRemoteNoticeRef.current
+    pendingRemoteNoticeRef.current = null
     if (bcRef.current) {
       try {
         bcRef.current.postMessage({
@@ -317,6 +366,7 @@ export default function Page() {
           activity,
           settings: shopSettings,
           stock: stockInventory,
+          remoteNotice: noticeToBroadcast,
         })
       } catch {
         // Ignore if channel is closed
@@ -345,6 +395,27 @@ export default function Page() {
     }
   }, [])
 
+  const speakRef = useRef<(text: string, langOverride?: string) => void>(() => { })
+
+  const handleRemoteNotice = useCallback(
+    (notice: RemoteNotice | null | undefined) => {
+      if (!notice || customerViewPlate) return
+      if (notice.kind === 'CUSTOMER_APPROVED') {
+        const msg = `Customer approved ${notice.plate} estimate (${money(notice.bill)}) live!`
+        feedback(msg)
+        speakRef.current(`${notice.plate} estimate customer ne approve kar diya, ${notice.bill} rupees.`)
+      } else if (notice.kind === 'CUSTOMER_PAID') {
+        setSessionPaidPlates((prev) =>
+          prev.includes(notice.plate) ? prev : [...prev, notice.plate],
+        )
+        const msg = `Customer paid ${notice.plate} (${money(notice.bill)}) live!`
+        feedback(msg)
+        speakRef.current(`${notice.plate} ka payment customer ne online kar diya, ${notice.bill} rupees.`)
+      }
+    },
+    [customerViewPlate, feedback],
+  )
+
   // BroadcastChannel + storage event live cross-tab sync
   useEffect(() => {
     if (!storageReady) return
@@ -368,6 +439,7 @@ export default function Page() {
           activity?: LogEntry[]
           settings?: ShopSettings
           stock?: StockItem[]
+          remoteNotice?: RemoteNotice | null
         }>,
       ) => {
         if (!event.data || event.data.tabUuid === tabUuidRef.current) return
@@ -380,6 +452,9 @@ export default function Page() {
           }
           if (Array.isArray(event.data.stock) && event.data.stock.length > 0) {
             setStockInventory(event.data.stock)
+          }
+          if (event.data.remoteNotice) {
+            handleRemoteNotice(event.data.remoteNotice)
           }
         }
       }
@@ -411,6 +486,9 @@ export default function Page() {
             skipNextBroadcastRef.current = true
             setStockInventory(parsed as StockItem[])
           }
+        } else if (e.key === STORAGE_KEYS.notice) {
+          const parsed = JSON.parse(e.newValue) as RemoteNotice
+          handleRemoteNotice(parsed)
         }
       } catch {
         // Ignore malformed cross-tab payload
@@ -422,22 +500,21 @@ export default function Page() {
       bcRef.current = null
       window.removeEventListener('storage', onStorage)
     }
-  }, [storageReady])
-
-  const speakRef = useRef<(text: string, langOverride?: string) => void>(() => { })
+  }, [handleRemoteNotice, storageReady])
 
   const openWhatsAppShareModal = useCallback(
     (targetJob: Job, openWindowDirectly: boolean) => {
       const targetBill = total(targetJob)
       const message = buildWhatsAppMessage(targetJob, targetBill, shopSettings)
-      const waUrl = buildWhatsAppUrl(shopSettings.whatsapp, message)
+      const preferredPhone = targetJob.customerPhone?.trim() || shopSettings.whatsapp
+      const waUrl = buildWhatsAppUrl(preferredPhone, message)
       setWhatsappShare({
         plate: targetJob.plate,
         customer: targetJob.customer,
         model: targetJob.model,
         bill: targetBill,
         message,
-        phone: shopSettings.whatsapp,
+        phone: preferredPhone,
       })
       if (openWindowDirectly) {
         window.open(waUrl, '_blank', 'noopener,noreferrer')
@@ -448,10 +525,11 @@ export default function Page() {
 
   const isPartOutInStock = useCallback(
     (itemName: string): boolean => {
-      const found = stockInventory.find((s) =>
-        matchItemByHint(s.name, itemName, 'part') || matchItemByHint(itemName, s.name, 'part'),
+      const found = stockInventory.find(
+        (s) =>
+          matchItemByHint(s.name, itemName, 'part') || matchItemByHint(itemName, s.name, 'part'),
       )
-      return found ? !found.inStock : false
+      return found ? !found.inStock || found.qty <= 0 : false
     },
     [stockInventory],
   )
@@ -462,7 +540,11 @@ export default function Page() {
       if (!trimmed) return
       setDictation('')
 
-      const parsed = parseVoiceCommand(trimmed, job?.plate, shopSettings.defaultLabourRate)
+      const parsed = parseVoiceCommand(trimmed, job?.plate, {
+        defaultLabourRate: shopSettings.defaultLabourRate,
+        liveStock: liveStockEntries,
+        activeItemNames: job?.items.map((i) => i.name) ?? [],
+      })
 
       // Non-blocking hybrid cloud sync check if configured
       if (engineStatus.configured) {
@@ -491,8 +573,8 @@ export default function Page() {
             if (idx >= 0) {
               setSelected(idx)
               setView('floor')
+              setMemory(parsed.showHistory)
               if (parsed.showHistory) {
-                setMemory(true)
                 const targetPlate = floorJobs[idx].plate
                 const hist = serviceHistory[targetPlate]
                 const histReply = hist
@@ -519,8 +601,8 @@ export default function Page() {
             if (zeroIdx >= 0 && zeroIdx < floorJobs.length) {
               setSelected(zeroIdx)
               setView('floor')
+              setMemory(parsed.showHistory)
               if (parsed.showHistory) {
-                setMemory(true)
                 const targetPlate = floorJobs[zeroIdx].plate
                 const hist = serviceHistory[targetPlate]
                 const histReply = hist
@@ -536,6 +618,23 @@ export default function Page() {
             }
           }
           feedback(parsed.spokenReply)
+          speakRef.current(parsed.spokenReply)
+          return
+        }
+
+        case 'SET_CUSTOMER_PHONE': {
+          const target = findActiveJob(parsed.plate)
+          if (!target) {
+            feedback('Create or select an active bike card first')
+            return
+          }
+          updateJobByPlate(target.job.plate, (j) => ({
+            ...j,
+            customerPhone: parsed.phone,
+          }))
+          setSelected(target.activeIdx)
+          addActivity('Customer phone saved', `${parsed.phone} · ${target.job.plate}`)
+          feedback(`Customer phone ${parsed.phone} saved for ${target.job.plate}`)
           speakRef.current(parsed.spokenReply)
           return
         }
@@ -887,6 +986,7 @@ export default function Page() {
       isPartOutInStock,
       job,
       jobs,
+      liveStockEntries,
       openWhatsAppShareModal,
       shopSettings.defaultLabourRate,
       updateJobByPlate,
@@ -894,13 +994,15 @@ export default function Page() {
   )
 
   const handleWakeDetected = useCallback(() => {
-    feedback('Ustaad sun raha hai — command bolo...')
+    feedback('Ustaad Heard! Listening...')
   }, [feedback])
 
   const {
     isListening,
     isStandby,
     handsFreeEnabled,
+    needsGestureUnlock,
+    wakeTriggered,
     interimTranscript,
     silenceSecondsLeft,
     micError,
@@ -911,6 +1013,7 @@ export default function Page() {
     speak,
   } = useVoiceIO({
     language,
+    autoArm: !customerViewPlate,
     onFinalTranscript: runCommand,
     onWakeWordDetected: handleWakeDetected,
   })
@@ -1012,12 +1115,68 @@ export default function Page() {
     }
   }, [stockInventory])
 
+  const updateStockField = useCallback(
+    (partId: string, patch: Partial<Pick<StockItem, 'name' | 'price' | 'compatibleModels'>>) => {
+      setStockInventory((prev) =>
+        prev.map((s) => (s.partId === partId ? { ...s, ...patch } : s)),
+      )
+    },
+    [],
+  )
+
+  const deleteCustomStockPart = useCallback(
+    (partId: string) => {
+      const target = stockInventory.find((s) => s.partId === partId)
+      setStockInventory((prev) => prev.filter((s) => s.partId !== partId))
+      if (target) feedback(`${target.name} removed from stock`)
+    },
+    [feedback, stockInventory],
+  )
+
+  const handleAddNewPart = useCallback(
+    (event: React.FormEvent) => {
+      event.preventDefault()
+      const cleanName = newPartForm.name.trim()
+      const parsedPrice = Number.parseInt(newPartForm.price, 10)
+      const parsedQty = Number.parseInt(newPartForm.qty, 10)
+      if (!cleanName || !Number.isFinite(parsedPrice) || parsedPrice < 1) {
+        feedback('Enter a valid part name and price')
+        return
+      }
+      const safeQty = Number.isFinite(parsedQty) ? Math.max(0, Math.min(99, parsedQty)) : 0
+      const compatList = newPartForm.compat
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const aliasList = newPartForm.aliases
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+      const newItem: StockItem = {
+        partId: `custom-${Date.now().toString(36)}`,
+        name: cleanName,
+        qty: safeQty,
+        price: parsedPrice,
+        compatibleModels: compatList.length > 0 ? compatList : ['All Two-Wheelers'],
+        inStock: safeQty > 0,
+        aliases: aliasList,
+        isCustom: true,
+      }
+      setStockInventory((prev) => [newItem, ...prev])
+      setNewPartForm({ name: '', price: '', qty: '3', compat: 'Pulsar 150, Activa 6G', aliases: '' })
+      setNewPartOpen(false)
+      addActivity('Stock part added', `${cleanName} · ${money(parsedPrice)} (Qty ${safeQty})`)
+      feedback(`${cleanName} added to Stock & Voice Catalog (${money(parsedPrice)})`)
+    },
+    [addActivity, feedback, newPartForm],
+  )
+
   const filteredStock = useMemo(() => {
     const q = stockQuery.trim().toLowerCase()
     return stockInventory.filter((item) => {
       if (!q) return true
       if (q === 'out') return !item.inStock
-      return `${item.name} ${item.compatibleModels.join(' ')}`.toLowerCase().includes(q)
+      return `${item.name} ${item.compatibleModels.join(' ')} ${(item.aliases ?? []).join(' ')}`.toLowerCase().includes(q)
     })
   }, [stockInventory, stockQuery])
 
@@ -1034,42 +1193,74 @@ export default function Page() {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [paymentPlate, whatsappShare])
 
-  const approveJob = (targetJob: Job) => {
-    const targetBill = total(targetJob)
-    updateJobByPlate(targetJob.plate, (j) => ({
-      ...j,
-      status: 'Approved',
-      items: j.items.map((item) =>
-        item.status === 'approval'
-          ? { ...item, status: undefined, detail: 'Approved by customer' }
-          : item,
-      ),
-    }))
-    addActivity('Estimate approved', `${money(targetBill)} · ${targetJob.plate}`)
-    feedback('Estimate approved · final bill is ready')
-    speak(`${targetJob.plate} estimate approved, ${targetBill} rupees`)
-  }
+  const approveJob = useCallback(
+    (targetJob: Job) => {
+      const targetBill = total(targetJob)
+      if (customerViewPlate) {
+        pendingRemoteNoticeRef.current = {
+          kind: 'CUSTOMER_APPROVED',
+          plate: targetJob.plate,
+          bill: targetBill,
+          ts: Date.now(),
+        }
+      }
+      updateJobByPlate(targetJob.plate, (j) => ({
+        ...j,
+        status: 'Approved',
+        items: j.items.map((item) =>
+          item.status === 'approval'
+            ? { ...item, status: undefined, detail: 'Approved by customer' }
+            : item,
+        ),
+      }))
+      addActivity(
+        customerViewPlate ? 'Estimate approved by customer' : 'Estimate approved',
+        `${money(targetBill)} · ${targetJob.plate}`,
+      )
+      feedback('Estimate approved · final bill is ready')
+      if (!customerViewPlate) {
+        speak(`${targetJob.plate} estimate approved, ${targetBill} rupees`)
+      }
+    },
+    [addActivity, customerViewPlate, feedback, speak, updateJobByPlate],
+  )
 
-  const markJobPaid = (targetJob: Job) => {
-    if (targetJob.paid) return
-    const targetBill = total(targetJob)
-    const paidTime = new Date().toLocaleTimeString('en-IN', {
-      hour: 'numeric',
-      minute: '2-digit',
-    })
-    updateJobByPlate(targetJob.plate, (current) => ({
-      ...current,
-      status: 'Approved',
-      paid: true,
-      paidAt: paidTime,
-    }))
-    setSessionPaidPlates((prev) =>
-      prev.includes(targetJob.plate) ? prev : [...prev, targetJob.plate],
-    )
-    addActivity('Bill marked paid', `${money(targetBill)} · ${targetJob.plate}`)
-    feedback(`${targetJob.plate} paid — saved in Garage Memory`)
-    speak(`${targetJob.plate} payment received, ${targetBill} rupees`)
-  }
+  const markJobPaid = useCallback(
+    (targetJob: Job) => {
+      if (targetJob.paid) return
+      const targetBill = total(targetJob)
+      const paidTime = new Date().toLocaleTimeString('en-IN', {
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+      if (customerViewPlate) {
+        pendingRemoteNoticeRef.current = {
+          kind: 'CUSTOMER_PAID',
+          plate: targetJob.plate,
+          bill: targetBill,
+          ts: Date.now(),
+        }
+      }
+      updateJobByPlate(targetJob.plate, (current) => ({
+        ...current,
+        status: 'Approved',
+        paid: true,
+        paidAt: paidTime,
+      }))
+      setSessionPaidPlates((prev) =>
+        prev.includes(targetJob.plate) ? prev : [...prev, targetJob.plate],
+      )
+      addActivity(
+        customerViewPlate ? 'Customer paid online' : 'Bill marked paid',
+        `${money(targetBill)} · ${targetJob.plate}`,
+      )
+      feedback(`${targetJob.plate} paid — saved in Garage Memory`)
+      if (!customerViewPlate) {
+        speak(`${targetJob.plate} payment received, ${targetBill} rupees`)
+      }
+    },
+    [addActivity, customerViewPlate, feedback, speak, updateJobByPlate],
+  )
 
   const confirmPrice = (targetJob: Job, index: number) => {
     const item = targetJob.items[index]
@@ -1129,6 +1320,7 @@ export default function Page() {
     setPaymentPlate(null)
     setWhatsappShare(null)
     setStockQuery('')
+    setNewPartOpen(false)
     setShopSettings(DEFAULT_SHOP_SETTINGS)
     setStockInventory(createInitialStock())
     try {
@@ -1137,6 +1329,7 @@ export default function Page() {
       window.localStorage.removeItem(STORAGE_KEYS.selected)
       window.localStorage.removeItem(STORAGE_KEYS.settings)
       window.localStorage.removeItem(STORAGE_KEYS.stock)
+      window.localStorage.removeItem(STORAGE_KEYS.notice)
     } catch {
       // ignore storage errors
     }
@@ -1160,6 +1353,117 @@ export default function Page() {
   const copyOrder = async () => {
     await navigator.clipboard?.writeText(partsOrderMessage)
     feedback('Parts order copied to clipboard')
+  }
+
+  const exitCustomerPortal = () => {
+    setCustomerViewPlate(null)
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href)
+      url.searchParams.delete('customer')
+      window.history.replaceState({}, '', url.pathname + url.search)
+    }
+  }
+
+  if (customerViewPlate) {
+    const normalizedQuery = customerViewPlate.replace(/\s+/g, '').toLowerCase()
+    const customerJob =
+      jobs.find((j) => j.plate.replace(/\s+/g, '').toLowerCase() === normalizedQuery) ??
+      jobs.find((j) => j.plate.replace(/\s+/g, '').toLowerCase().includes(normalizedQuery)) ??
+      null
+    const customerBill = customerJob ? total(customerJob) : 0
+    return (
+      <main className="editorial-app customer-portal-app">
+        <div className="customer-portal-shell">
+          <div className="customer-portal-top">
+            <div className="brand-lockup">
+              <div className="brand-seal"><WheelMark className="seal-wheel" /></div>
+              <div>
+                <div className="brand-title">{shopSettings.shopName}</div>
+                <div className="brand-subtitle">Live Customer Estimate &amp; UPI Pay</div>
+              </div>
+            </div>
+            <button type="button" className="back-workshop" onClick={exitCustomerPortal}>
+              <ArrowRight size={15} /> Mechanic Console
+            </button>
+          </div>
+          {customerJob ? (
+            <section className="payment-detail-card customer-portal-card" aria-label="Live customer bill">
+              <div className="customer-portal-badges">
+                <span className="customer-sync-pill"><i /> Live Sync Active</span>
+                {customerJob.paid ? (
+                  <span className="status status-approved"><i /> PAID</span>
+                ) : (
+                  <StatusPill status={customerJob.status} />
+                )}
+              </div>
+              <div className="customer-portal-vehicle">
+                <Plate value={customerJob.plate} />
+                <div>
+                  <h2>{customerJob.model}</h2>
+                  <p>{customerJob.customer}{customerJob.customerPhone ? ` · +91 ${customerJob.customerPhone}` : ''}</p>
+                </div>
+              </div>
+              <div className="payment-bill-title">
+                <CheckCircle2 size={16} />
+                <span>{customerJob.status === 'Approved' ? 'FINAL ITEMIZED BILL' : 'LIVE WORKSHOP ESTIMATE'}</span>
+              </div>
+              <div className="payment-line-items">
+                {customerJob.items.map((item, idx) => (
+                  <div key={`${item.name}-${idx}`}>
+                    <span>
+                      {item.name}
+                      <small>{item.detail}{item.status === 'approval' ? ' · Needs your approval' : ''}</small>
+                    </span>
+                    <b>{money(item.price)}</b>
+                  </div>
+                ))}
+              </div>
+              <div className="payment-total">
+                <b>{customerJob.paid ? 'Total paid' : 'Total amount'}</b>
+                <strong>{money(customerBill)}</strong>
+              </div>
+              {customerJob.status === 'Approved' ? (
+                <div className="customer-qr-block">
+                  <QrCode value={paymentLink(customerJob, customerBill, shopSettings)} size={184} />
+                  <div className="payment-upi">SCAN WITH ANY UPI APP · {shopSettings.upiId}</div>
+                  <a className="wa-order-link customer-upi-app-link" href={paymentLink(customerJob, customerBill, shopSettings)}>
+                    Open UPI App ({money(customerBill)})
+                  </a>
+                  <button
+                    type="button"
+                    className={`paid-button payment-paid ${customerJob.paid ? 'paid' : ''}`}
+                    onClick={() => markJobPaid(customerJob)}
+                  >
+                    {customerJob.paid ? (
+                      <><CheckCircle2 size={15} /> PAID · THANK YOU ({customerJob.paidAt ?? 'Settled'})</>
+                    ) : (
+                      <>Confirm &amp; Mark Paid <ArrowRight size={14} /></>
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="approve-estimate payment-approve"
+                  onClick={() => approveJob(customerJob)}
+                >
+                  <Check size={15} /> Approve Estimate ({money(customerBill)}) <ArrowRight size={15} />
+                </button>
+              )}
+              <small className="whatsapp-sync">
+                Approving or paying here updates {shopSettings.mechName || 'Ustaad'}&apos;s Workshop Floor instantaneously.
+              </small>
+            </section>
+          ) : (
+            <section className="payment-detail-card customer-portal-card">
+              <h2>Vehicle not found: {customerViewPlate}</h2>
+              <p className="payment-hint">Ask your mechanic to refresh or share a valid job-card link.</p>
+            </section>
+          )}
+          {toast && <div role="status" className="toast"><CheckCircle2 size={16} />{toast}</div>}
+        </div>
+      </main>
+    )
   }
 
   return <main className="editorial-app">
@@ -1207,10 +1511,25 @@ export default function Page() {
               <div className="bay-card-head"><span className="bay-number">0{i + 1}{selected === i && <small> · ACTIVE BAY</small>}</span><span className="bay-card-state">{selected === i ? (j.paid ? <span className="status status-approved"><i />Paid</span> : <StatusPill status={j.status}/>) : null}</span></div>
                   {
                     selected === i ? <div className="expanded-bay">
-                      <div className="expanded-main"><div className="vehicle-row"><Plate value={j.plate} /><strong>{j.model} <span>· {j.customer}</span></strong><small>{j.status === 'Pending Approval' ? '10:15 AM' : j.km}</small></div>
+                      <div className="expanded-main">
+                        <div className="vehicle-row">
+                          <Plate value={j.plate} />
+                          <strong>{j.model} <span>· {j.customer}</span></strong>
+                          <label className="bay-phone-pill" onClick={e => e.stopPropagation()} title="Customer phone for WhatsApp share">
+                            <Phone size={11} />
+                            <input
+                              type="tel"
+                              value={j.customerPhone ?? ''}
+                              onChange={e => updateJobByPlate(j.plate, cur => ({ ...cur, customerPhone: e.target.value }))}
+                              placeholder="Customer phone"
+                              aria-label={`Customer phone for ${j.plate}`}
+                            />
+                          </label>
+                          <small>{j.status === 'Pending Approval' ? '10:15 AM' : j.km}</small>
+                        </div>
                         {memory && <div className="memory-note"><History size={15} /><span><b>Garage Memory:</b> Last Engine Oil changed {serviceHistory[j.plate]?.lastOil ?? j.visit} · Chain Slack Adjusted</span><button onClick={e => { e.stopPropagation(); setOpenRecord(j.plate); setView('memory') }}>View Full Record <ArrowRight size={12} /></button><button aria-label="Hide garage memory note" onClick={() => setMemory(false)}><X size={13} /></button></div>}
                         <div className="job-slip"><div className="slip-caption"><span>PARTS &amp; LABOUR</span><span>QTY&nbsp;&nbsp;&nbsp; AMOUNT</span></div>{j.items.map((item, idx) => <div className={`slip-row ${item.status ? 'slip-attention' : ''}`} key={`${item.name}-${idx}`}><div className="slip-name"><span>{item.name}</span>{item.status === 'approval' && <small className="needs-approval">{money(item.price)} · Needs Approval</small>}{item.status === 'confirm' && <small className="confirm-price">Confirm Price? <button onClick={e => { e.stopPropagation(); confirmPrice(j, idx) }} aria-label="Confirm price"><Check size={12} /></button><button onClick={e => { e.stopPropagation(); removeItem(j, idx) }} aria-label="Remove item"><X size={12} /></button></small>}</div><small className="slip-meta">{item.detail}{item.ordered && <b className="ordered-tag"> · ORDERED</b>}{item.stock && <b className="order-needed-tag"> · NEEDS ORDER</b>}</small><b>{money(item.price)}</b></div>)}<div className="slip-total"><strong>Total</strong><b>{money(jBill)}</b></div></div>
-                        <div className="expanded-actions"><button className="send-estimate" onClick={e => { e.stopPropagation(); updateJobByPlate(j.plate, cur => ({ ...cur, status: cur.status === 'Draft' ? 'Pending Approval' : cur.status })); openWhatsAppShareModal(j, true); addActivity('Estimate sent', `WhatsApp estimate · ${j.customer} · ${j.plate}`); feedback(`WhatsApp estimate ready for ${j.customer}`) }}><MessageCircle size={15} /> Send Estimate</button><button className="send-parts" onClick={e => { e.stopPropagation(); setView('parts'); feedback('Parts required added to runner') }}><ShoppingBag size={15} /> Parts Runner</button></div>
+                        <div className="expanded-actions"><button className="send-estimate" onClick={e => { e.stopPropagation(); updateJobByPlate(j.plate, cur => ({ ...cur, status: cur.status === 'Draft' ? 'Pending Approval' : cur.status })); openWhatsAppShareModal(j, true); addActivity('Estimate sent', `WhatsApp estimate · ${j.customer} · ${j.plate}`); feedback(`WhatsApp estimate ready for ${j.customer}`) }}><MessageCircle size={15} /> Send Estimate</button><button className="send-parts" onClick={e => { e.stopPropagation(); setView('parts'); feedback('Parts required added to runner') }}><ShoppingBag size={15} /> Parts Runner</button><a className="send-parts bay-live-link" href={buildCustomerLivePath(j.plate)} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} title="Open live customer screen in new tab"><ExternalLink size={13} /> Live Link</a></div>
                       </div>
                       <div className="phone-card" role="group" aria-label="Customer estimate and payment card. Activate to expand." tabIndex={0} onClick={e => { if (!(e.target instanceof Element) || !e.target.closest('button')) setPaymentPlate(j.plate) }} onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); setPaymentPlate(j.plate) } }} onMouseMove={e => { const r = e.currentTarget.getBoundingClientRect(); e.currentTarget.style.setProperty('--tilt-x', `${((e.clientY - r.top) / r.height - .5) * -6}deg`); e.currentTarget.style.setProperty('--tilt-y', `${((e.clientX - r.left) / r.width - .5) * 7}deg`) }} onMouseLeave={e => { e.currentTarget.style.setProperty('--tilt-x', '0deg'); e.currentTarget.style.setProperty('--tilt-y', '0deg') }}>
                         <button className="expand-payment" onClick={e => { e.stopPropagation(); setPaymentPlate(j.plate) }}>Expand / Full Pay View <ArrowRight size={11} /></button>
@@ -1226,7 +1545,171 @@ export default function Page() {
       </section>
     </>}
     {view === 'parts' && <section className="secondary-screen"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><div className="secondary-heading"><span>PARTS RUNNER / SHOP INVENTORY</span><h2>Keep the bays moving.</h2><p>One tidy shop order for every open job &amp; live shelf stock.</p></div><div className="parts-view-grid"><div className="parts-sheet"><h3>Consolidated pick list <span>{outOfStock.size} PART TYPES · {missingPartsCount} ITEMS</span></h3>{Array.from(outOfStock, ([name, info]) => <div className="parts-view-row" key={name}><Package size={18} /><div><b>{name}</b><small>Needed for {info.plates.join(' · ')}</small></div><strong>× {info.qty}</strong><i>OUT OF STOCK</i></div>)}{outOfStock.size === 0 && <p>All parts are accounted for.</p>}<button className="ordered-button" onClick={markAllOrdered}><Check size={15} /> Mark all ordered</button></div><div className="parts-sheet order-sheet"><h3>WhatsApp shop order <MessageCircle size={18} /></h3><p>Namaste bhai, please send these parts for <b>{shopSettings.shopName}</b>:</p>{Array.from(outOfStock, ([name, info]) => <div key={name}>• {name} × {info.qty}<small>{info.plates.join(', ')}</small></div>)}<p>Let me know availability &amp; best price. Thanks!</p><div className="order-sheet-actions"><button className="ordered-button" onClick={copyOrder}><Copy size={14} /> Copy Order</button>{outOfStock.size > 0 && <a className="wa-order-link" href={buildWhatsAppUrl(shopSettings.whatsapp, partsOrderMessage)} target="_blank" rel="noopener noreferrer"><MessageCircle size={14} /> Send on WhatsApp</a>}</div></div></div>
-      {stockInventory.length > 0 && <div className="stock-panel"><div className="stock-panel-head"><div><Package size={16} /><b>Stock &amp; Bike Compatibility</b><span className="stock-out-badge">{stockInventory.filter(s => !s.inStock).length} Out of Stock</span></div><div className="stock-filters">{(['', 'out', 'Pulsar', 'Activa', 'Apache', 'Splendor'] as const).map(filterKey => <button key={filterKey || 'all'} type="button" className={stockQuery === filterKey ? 'selected' : ''} onClick={() => setStockQuery(filterKey)}>{filterKey === '' ? 'All Parts' : filterKey === 'out' ? 'Out Only' : filterKey}</button>)}<input type="search" className="stock-search-input" value={stockQuery === 'out' ? '' : stockQuery} onChange={e => setStockQuery(e.target.value)} placeholder="Filter part or bike..." aria-label="Filter stock by part or bike model" /></div></div><div className="stock-table"><div className="stock-row stock-header"><span>Part Name</span><span>Qty</span><span>Price</span><span>Compatible Bikes</span><span>Status (Syncs Parts Runner)</span></div>{filteredStock.map((item) => <div className={`stock-row ${!item.inStock ? 'stock-out' : ''}`} key={item.partId}><b>{item.name}</b><input type="number" className="stock-qty-input" value={item.qty} min={0} max={99} onChange={e => updateStockQty(item.partId, Number.parseInt(e.target.value, 10))} aria-label={`Qty for ${item.name}`} /><span>{money(item.price)}</span><div className="compat-models">{item.compatibleModels.map(m => <span key={m}>{m}</span>)}</div><button type="button" className={`stock-toggle ${item.inStock ? 'in-stock' : 'out-stock'}`} onClick={() => toggleStockStatus(item.partId)} title="Toggle stock status (syncs with Parts Runner)">{item.inStock ? <><Check size={12} /> In Stock</> : <><X size={12} /> Out of Stock</>}</button></div>)}{filteredStock.length === 0 && <div className="stock-empty">No matching parts or bike models found.</div>}</div></div>}
+      {stockInventory.length > 0 && (
+        <div className="stock-panel">
+          <div className="stock-panel-head">
+            <div>
+              <Package size={16} />
+              <b>Stock &amp; Bike Compatibility</b>
+              <span className="stock-out-badge">{stockInventory.filter(s => !s.inStock || s.qty <= 0).length} Out of Stock</span>
+              <button
+                type="button"
+                className="add-stock-btn"
+                onClick={() => setNewPartOpen(prev => !prev)}
+              >
+                <Plus size={13} /> {newPartOpen ? 'Cancel' : 'Add New Part'}
+              </button>
+            </div>
+            <div className="stock-filters">
+              {(['', 'out', 'Pulsar', 'Activa', 'Apache', 'Splendor'] as const).map(filterKey => (
+                <button
+                  key={filterKey || 'all'}
+                  type="button"
+                  className={stockQuery === filterKey ? 'selected' : ''}
+                  onClick={() => setStockQuery(filterKey)}
+                >
+                  {filterKey === '' ? 'All Parts' : filterKey === 'out' ? 'Out Only' : filterKey}
+                </button>
+              ))}
+              <input
+                type="search"
+                className="stock-search-input"
+                value={stockQuery === 'out' ? '' : stockQuery}
+                onChange={e => setStockQuery(e.target.value)}
+                placeholder="Filter part or bike..."
+                aria-label="Filter stock by part or bike model"
+              />
+            </div>
+          </div>
+
+          {newPartOpen && (
+            <form className="new-part-form" onSubmit={handleAddNewPart}>
+              <input
+                required
+                placeholder="Part name (e.g. LED Fog Lamp)"
+                value={newPartForm.name}
+                onChange={e => setNewPartForm(p => ({ ...p, name: e.target.value }))}
+                aria-label="New part name"
+              />
+              <input
+                required
+                type="number"
+                min={1}
+                max={25000}
+                placeholder="Price ₹"
+                value={newPartForm.price}
+                onChange={e => setNewPartForm(p => ({ ...p, price: e.target.value }))}
+                aria-label="New part price"
+              />
+              <input
+                type="number"
+                min={0}
+                max={99}
+                placeholder="Qty"
+                value={newPartForm.qty}
+                onChange={e => setNewPartForm(p => ({ ...p, qty: e.target.value }))}
+                aria-label="New part quantity"
+              />
+              <input
+                placeholder="Compatible bikes (comma separated)"
+                value={newPartForm.compat}
+                onChange={e => setNewPartForm(p => ({ ...p, compat: e.target.value }))}
+                aria-label="Compatible bikes"
+              />
+              <input
+                placeholder="Voice aliases (optional, e.g. fog light)"
+                value={newPartForm.aliases}
+                onChange={e => setNewPartForm(p => ({ ...p, aliases: e.target.value }))}
+                aria-label="Optional voice aliases"
+              />
+              <button type="submit" className="ordered-button">
+                <Check size={13} /> Add Part
+              </button>
+            </form>
+          )}
+
+          <div className="stock-table">
+            <div className="stock-row stock-header">
+              <span>Part Name (Voice-Synced)</span>
+              <span>Qty</span>
+              <span>Price (₹)</span>
+              <span>Compatible Bikes</span>
+              <span>Status (Syncs Parts Runner)</span>
+            </div>
+            {filteredStock.map((item) => (
+              <div className={`stock-row ${!item.inStock || item.qty <= 0 ? 'stock-out' : ''}`} key={item.partId}>
+                <div className="stock-name-cell">
+                  <input
+                    type="text"
+                    className="stock-inline-input"
+                    value={item.name}
+                    onChange={e => updateStockField(item.partId, { name: e.target.value })}
+                    aria-label={`Edit name for ${item.name}`}
+                  />
+                  {item.isCustom && (
+                    <button
+                      type="button"
+                      className="stock-delete-btn"
+                      onClick={() => deleteCustomStockPart(item.partId)}
+                      title="Delete custom part"
+                      aria-label={`Delete ${item.name}`}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="number"
+                  className="stock-qty-input"
+                  value={item.qty}
+                  min={0}
+                  max={99}
+                  onChange={e => updateStockQty(item.partId, Number.parseInt(e.target.value, 10))}
+                  aria-label={`Qty for ${item.name}`}
+                />
+                <label className="stock-price-wrap">
+                  <span>₹</span>
+                  <input
+                    type="number"
+                    className="stock-price-input"
+                    value={item.price}
+                    min={10}
+                    max={25000}
+                    onChange={e => {
+                      const val = Number.parseInt(e.target.value, 10)
+                      updateStockField(item.partId, { price: Number.isFinite(val) ? val : 0 })
+                    }}
+                    aria-label={`Price for ${item.name}`}
+                  />
+                </label>
+                <input
+                  type="text"
+                  className="stock-compat-input"
+                  value={item.compatibleModels.join(', ')}
+                  onChange={e =>
+                    updateStockField(item.partId, {
+                      compatibleModels: e.target.value
+                        .split(',')
+                        .map(s => s.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                  aria-label={`Compatible bikes for ${item.name}`}
+                />
+                <button
+                  type="button"
+                  className={`stock-toggle ${item.inStock && item.qty > 0 ? 'in-stock' : 'out-stock'}`}
+                  onClick={() => toggleStockStatus(item.partId)}
+                  title="Toggle stock status (syncs with Parts Runner)"
+                >
+                  {item.inStock && item.qty > 0 ? <><Check size={12} /> In Stock</> : <><X size={12} /> Out of Stock</>}
+                </button>
+              </div>
+            ))}
+            {filteredStock.length === 0 && <div className="stock-empty">No matching parts or bike models found.</div>}
+          </div>
+        </div>
+      )}
     </section>}
     {view === 'log' && <section className="secondary-screen"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><div className="secondary-heading"><span>VOICE LOG / THIS SHIFT</span><h2>Every word, accounted for.</h2><p>A live trail of the commands moving your workshop.</p></div><div className="voice-log">{activity.map((entry, i) => <div className="log-row" key={`${entry.time}-${i}`}><span>{String(i + 1).padStart(2, '0')}</span><time>{entry.time}</time><div><b>{entry.title}</b><small>{entry.text}</small></div><CheckCircle2 size={16} /></div>)}</div></section>}
     {view === 'memory' && <section className="secondary-screen memory-screen"><div className="memory-toolbar"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><button type="button" className="reset-demo-btn" onClick={resetDemo}><RotateCcw size={13} /> Reset Demo</button></div><div className="secondary-heading"><span>GARAGE MEMORY / RECORDS VAULT</span><h2>Every visit, kept in view.</h2><p>A live record of every vehicle, repair, approval and payment.</p></div><div className="vault-summary"><span><b>{jobs.length}</b> VEHICLES</span><span><b>{unpaidJobs.length}</b> OPEN BAYS</span><span><b>{money(jobs.reduce((sum, record) => sum + total(record), 0))}</b> RECORDED TOTAL</span></div><label className="vault-search"><History size={18} /><input value={memoryQuery} onChange={e => setMemoryQuery(e.target.value)} placeholder="Search 4-digit plate, vehicle model, or customer name" aria-label="Search garage memory" /><span>LIVE SEARCH</span></label><div className="memory-filters">{(['All Records', 'Active Bays', 'Paid Bills', 'Past Service History'] as MemoryFilter[]).map(filter => <button key={filter} className={memoryFilter === filter ? 'selected' : ''} onClick={() => setMemoryFilter(filter)}>{filter}{filter === 'All Records' && <b>{jobs.length}</b>}</button>)}</div><div className="memory-records">{filteredRecords.map(record => { const floorIdx = floorJobs.findIndex(candidate => candidate.plate === record.plate); const history = serviceHistory[record.plate] ?? { lastOil: record.visit, visits: [`${record.visit} · Service visit recorded`] }; const isOpen = openRecord === record.plate; return <article className="memory-record" key={record.plate}><div className="memory-record-head"><Plate value={record.plate} /><div><h3>{record.model}</h3><p>{record.customer} · Last visit {record.visit}</p></div><span className={`record-badge ${record.paid ? 'record-paid' : ''}`}>{record.paid ? 'PAID' : record.status.toUpperCase()}</span></div><div className="record-facts"><span><small>LAST OIL CHANGE</small><b>{history.lastOil}</b></span><span><small>VISITS IN RECORD</small><b>{history.visits.length}</b></span><span><small>ITEMIZED TOTAL</small><b>{money(total(record))}</b></span></div><div className="record-job"><div><b>Current job card</b><span>{record.items.map(item => `${item.name} ${money(item.price)}${item.ordered ? ' · Ordered' : item.stock ? ' · To order' : ''}`).join(' · ')}</span></div><strong>{money(total(record))}</strong></div>{isOpen && <div className="record-history"><b>Service history &amp; activity</b>{history.visits.map(visit => <div key={visit}><Clock3 size={14} />{visit}</div>)}{activity.filter(entry => entry.text.includes(record.plate)).slice(0, 4).map((entry, index) => <div key={`${entry.time}-${index}`}><Clock3 size={14} /><time>{entry.time}</time>{entry.title} · {entry.text}</div>)}<div><CheckCircle2 size={14} />{record.status} job · {record.items.length} line items · {money(total(record))}</div>{record.paid && <div><CheckCircle2 size={14} />Bill paid · {record.paidAt ?? record.visit}</div>}</div>}<div className="record-actions"><button onClick={() => setOpenRecord(isOpen ? null : record.plate)}>{isOpen ? 'Hide full record' : 'View full history'} <ArrowRight size={13} /></button>{!record.paid && floorIdx >= 0 && <button onClick={() => { setSelected(floorIdx); setView('floor') }}>Open active bay <ArrowRight size={13} /></button>}</div></article> })}{filteredRecords.length === 0 && <div className="empty-records"><History size={22} /><b>No matching garage records</b><span>Try a plate number, model, or customer name.</span></div>}</div></section>}
@@ -1260,7 +1743,15 @@ export default function Page() {
           {handsFreeEnabled ? (
             <>
               <span className="handsfree-dot" />
-              <span>{isListening ? 'Ustaad Active' : "Listening for 'Ustaad'..."}</span>
+              <span>
+                {isListening
+                  ? wakeTriggered
+                    ? 'Ustaad Heard! Listening...'
+                    : 'Ustaad Active'
+                  : needsGestureUnlock
+                    ? 'Click anywhere once to unlock mic'
+                    : "Listening for 'Ustaad'..."}
+              </span>
             </>
           ) : (
             <>
@@ -1307,11 +1798,14 @@ export default function Page() {
           <small className="mic-error-text">{micError}</small>
         ) : isListening ? (
           <small>
-            Listening... pause 4.5s or say &apos;done&apos; / &apos;bas&apos; to send
+            {wakeTriggered ? 'Ustaad Heard! Listening... ' : 'Listening... '}
+            pause 4.5s or say &apos;done&apos; / &apos;bas&apos; to send
             {silenceSecondsLeft !== null ? ` (${silenceSecondsLeft.toFixed(1)}s)` : ''}
           </small>
         ) : isStandby ? (
           <small>Standby active ({VOICE_LANGUAGE_LOCALE[language]}) — say &ldquo;Ustaad&rdquo; or &ldquo;ఉస్తాద్&rdquo; to start</small>
+        ) : needsGestureUnlock ? (
+          <small>Hands-free armed — click anywhere once to unlock mic for &ldquo;Ustaad&rdquo; wake word</small>
         ) : (
           <small>“add clutch plate ₹850”, “TS 09 4421 approved”, “pe kar diya”</small>
         )}
@@ -1337,7 +1831,7 @@ export default function Page() {
     </footer>
     {toast && <div role="status" className="toast"><CheckCircle2 size={16} />{toast}</div>}
   </div>
-  { paymentJob && <div className="payment-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setPaymentPlate(null) }}><section className="payment-dialog" role="dialog" aria-modal="true" aria-labelledby="payment-view-title" tabIndex={-1}><button className="back-workshop payment-back" autoFocus onClick={() => setPaymentPlate(null)}><ArrowRight size={15} /> Back to Workshop</button><div className="payment-dialog-heading"><span>CUSTOMER WHATSAPP / UPI PAY VIEW</span><h2 id="payment-view-title">{paymentJob.status === 'Approved' ? 'Final itemized bill' : 'Customer estimate'}</h2><p>{paymentJob.customer} · {paymentJob.model} · {paymentJob.plate}</p></div><div className="payment-detail-card"><div className="payment-shop">{shopSettings.shopName} <small>Secunderabad · Customer copy</small></div>{paymentJob.status === 'Approved' ? <><div className="payment-bill-title"><CheckCircle2 size={17} /> FINAL ITEMIZED BILL</div><div className="payment-line-items">{paymentJob.items.map((item, index) => <div key={`${item.name}-${index}`}><span>{item.name}<small>{item.detail}</small></span><b>{money(item.price)}</b></div>)}</div><div className="payment-total"><b>Total due</b><strong>{money(paymentBill)}</strong></div><QrCode value={paymentLink(paymentJob, paymentBill, shopSettings)} size={180} /><div className="payment-upi">SCAN TO PAY WITH ANY UPI APP · {shopSettings.upiId}</div><button className={`paid-button payment-paid ${paymentJob.paid ? 'paid' : ''}`} onClick={() => markJobPaid(paymentJob)}>{paymentJob.paid ? <><CheckCircle2 size={15} /> PAID · THANK YOU</> : <>Mark Paid <ArrowRight size={14} /></>}</button></> : <><div className="estimate-bubble payment-estimate"><b>WhatsApp estimate · {money(paymentBill)}</b>{paymentJob.items.map((item, index) => <span key={`${item.name}-${index}`}>{item.name} · {money(item.price)}{item.status === 'approval' ? ' · pending approval' : ''}</span>)}</div><div className="payment-total"><b>Estimated total</b><strong>{money(paymentBill)}</strong></div><button className="approve-estimate payment-approve" onClick={() => approveJob(paymentJob)}><Check size={15} /> Approve estimate <ArrowRight size={15} /></button><small className="whatsapp-sync">Customer Live Sync via WhatsApp</small></>}</div><p className="payment-hint">UPI: {shopSettings.upiId} · replace in Admin Settings. Press Esc or click outside to return to the active bay.</p></section></div> }
-  { whatsappShare && <div className="payment-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setWhatsappShare(null) }}><section className="payment-dialog wa-dialog" role="dialog" aria-modal="true" aria-labelledby="wa-share-title" tabIndex={-1}><button className="back-workshop payment-back" autoFocus onClick={() => setWhatsappShare(null)}><ArrowRight size={15} /> Back to Workshop</button><div className="payment-dialog-heading"><span>REAL WHATSAPP ESTIMATE SHARE</span><h2 id="wa-share-title">Send to {whatsappShare.customer}</h2><p>{whatsappShare.model} · {whatsappShare.plate} · {money(whatsappShare.bill)}</p></div><div className="payment-detail-card"><div className="admin-field"><label htmlFor="wa-phone-override">Customer WhatsApp Number (optional)</label><input id="wa-phone-override" type="tel" value={whatsappShare.phone} onChange={e => setWhatsappShare(prev => prev ? { ...prev, phone: e.target.value } : null)} placeholder="e.g. 919876543210 or leave blank to pick contact" /></div><pre className="wa-preview-box">{whatsappShare.message}</pre><div className="wa-share-actions"><a className="wa-open-btn" href={buildWhatsAppUrl(whatsappShare.phone, whatsappShare.message)} target="_blank" rel="noopener noreferrer"><MessageCircle size={15} /> Open WhatsApp (wa.me)</a><button type="button" className="wa-copy-btn" onClick={async () => { await navigator.clipboard?.writeText(whatsappShare.message); feedback('WhatsApp estimate copied to clipboard') }}><Copy size={14} /> Copy Message</button></div></div></section></div> }
+  { paymentJob && <div className="payment-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setPaymentPlate(null) }}><section className="payment-dialog" role="dialog" aria-modal="true" aria-labelledby="payment-view-title" tabIndex={-1}><div className="memory-toolbar"><button className="back-workshop payment-back" autoFocus onClick={() => setPaymentPlate(null)}><ArrowRight size={15} /> Back to Workshop</button><a className="wa-order-link" href={buildCustomerLivePath(paymentJob.plate)} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} /> Open Live Customer Link</a></div><div className="payment-dialog-heading"><span>CUSTOMER WHATSAPP / UPI PAY VIEW</span><h2 id="payment-view-title">{paymentJob.status === 'Approved' ? 'Final itemized bill' : 'Customer estimate'}</h2><p>{paymentJob.customer}{paymentJob.customerPhone ? ` (+91 ${paymentJob.customerPhone})` : ''} · {paymentJob.model} · {paymentJob.plate}</p></div><div className="payment-detail-card"><div className="payment-shop">{shopSettings.shopName} <small>Secunderabad · Customer copy</small></div>{paymentJob.status === 'Approved' ? <><div className="payment-bill-title"><CheckCircle2 size={17} /> FINAL ITEMIZED BILL</div><div className="payment-line-items">{paymentJob.items.map((item, index) => <div key={`${item.name}-${index}`}><span>{item.name}<small>{item.detail}</small></span><b>{money(item.price)}</b></div>)}</div><div className="payment-total"><b>Total due</b><strong>{money(paymentBill)}</strong></div><QrCode value={paymentLink(paymentJob, paymentBill, shopSettings)} size={180} /><div className="payment-upi">SCAN TO PAY WITH ANY UPI APP · {shopSettings.upiId}</div><button className={`paid-button payment-paid ${paymentJob.paid ? 'paid' : ''}`} onClick={() => markJobPaid(paymentJob)}>{paymentJob.paid ? <><CheckCircle2 size={15} /> PAID · THANK YOU</> : <>Mark Paid <ArrowRight size={14} /></>}</button></> : <><div className="estimate-bubble payment-estimate"><b>WhatsApp estimate · {money(paymentBill)}</b>{paymentJob.items.map((item, index) => <span key={`${item.name}-${index}`}>{item.name} · {money(item.price)}{item.status === 'approval' ? ' · pending approval' : ''}</span>)}</div><div className="payment-total"><b>Estimated total</b><strong>{money(paymentBill)}</strong></div><button className="approve-estimate payment-approve" onClick={() => approveJob(paymentJob)}><Check size={15} /> Approve estimate <ArrowRight size={15} /></button><small className="whatsapp-sync">Customer Live Sync via WhatsApp</small></>}</div><p className="payment-hint">UPI: {shopSettings.upiId} · replace in Admin Settings. Press Esc or click outside to return to the active bay.</p></section></div> }
+  { whatsappShare && <div className="payment-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setWhatsappShare(null) }}><section className="payment-dialog wa-dialog" role="dialog" aria-modal="true" aria-labelledby="wa-share-title" tabIndex={-1}><button className="back-workshop payment-back" autoFocus onClick={() => setWhatsappShare(null)}><ArrowRight size={15} /> Back to Workshop</button><div className="payment-dialog-heading"><span>REAL WHATSAPP ESTIMATE SHARE</span><h2 id="wa-share-title">Send to {whatsappShare.customer}</h2><p>{whatsappShare.model} · {whatsappShare.plate} · {money(whatsappShare.bill)}</p></div><div className="payment-detail-card"><div className="admin-field"><label htmlFor="wa-phone-override">Customer WhatsApp Number (10-digit Indian auto-adds +91)</label><input id="wa-phone-override" type="tel" value={whatsappShare.phone} onChange={e => setWhatsappShare(prev => prev ? { ...prev, phone: e.target.value } : null)} placeholder="e.g. 9876543210 or leave blank to pick contact" /></div><pre className="wa-preview-box">{whatsappShare.message}</pre><div className="wa-share-actions"><a className="wa-open-btn" href={buildWhatsAppUrl(whatsappShare.phone, whatsappShare.message)} target="_blank" rel="noopener noreferrer"><MessageCircle size={15} /> Open WhatsApp ({normalizeIndianWhatsApp(whatsappShare.phone) || 'pick contact'})</a><button type="button" className="wa-copy-btn" onClick={async () => { await navigator.clipboard?.writeText(whatsappShare.message); feedback('WhatsApp estimate copied to clipboard') }}><Copy size={14} /> Copy Message</button><a className="wa-copy-btn" href={buildCustomerLivePath(whatsappShare.plate)} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} /> Open Live Customer Link</a></div></div></section></div> }
   </main >
 }

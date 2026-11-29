@@ -16,6 +16,16 @@ export interface MatchedCatalogPart {
   price: number
   hasExplicitPrice: boolean
   index: number
+  stockOut?: boolean
+}
+
+export interface LiveStockPartEntry {
+  id: string
+  name: string
+  price: number
+  inStock: boolean
+  aliases?: string[]
+  isCustom?: boolean
 }
 
 export interface DetectedVehicle {
@@ -700,19 +710,91 @@ export function detectVehicleModel(text: string): DetectedVehicle | null {
   return null
 }
 
-export function findCatalogParts(text: string): MatchedCatalogPart[] {
+export function findCatalogParts(
+  text: string,
+  liveStock?: LiveStockPartEntry[],
+): MatchedCatalogPart[] {
   const normalized = normalizeHinglishNumbers(text)
   const maskedForPrice = maskNonPriceTokens(text)
 
-  const candidates = PARTS_CATALOG.flatMap((part) =>
-    part.aliases.map((alias) => ({ part, alias })),
-  ).sort((a, b) => b.alias.length - a.alias.length)
+  const liveById = new Map<string, LiveStockPartEntry>()
+  const knownIds = new Set(PARTS_CATALOG.map((p) => p.id))
+  const effectiveCatalog: Array<{ part: CatalogPart; stockOut: boolean }> = []
+
+  if (liveStock && liveStock.length > 0) {
+    for (const entry of liveStock) {
+      liveById.set(entry.id, entry)
+    }
+  }
+
+  for (const basePart of PARTS_CATALOG) {
+    const liveMatch =
+      liveById.get(basePart.id) ??
+      liveStock?.find(
+        (s) => s.name.trim().toLowerCase() === basePart.name.trim().toLowerCase(),
+      )
+    if (liveMatch) {
+      const mergedAliases = Array.from(
+        new Set([
+          ...basePart.aliases,
+          liveMatch.name.toLowerCase(),
+          ...(liveMatch.aliases ?? []).map((a) => a.trim().toLowerCase()).filter(Boolean),
+        ]),
+      )
+      effectiveCatalog.push({
+        part: {
+          ...basePart,
+          name: liveMatch.name.trim() || basePart.name,
+          defaultPrice: liveMatch.price > 0 ? liveMatch.price : basePart.defaultPrice,
+          aliases: mergedAliases,
+        },
+        stockOut: !liveMatch.inStock,
+      })
+    } else {
+      effectiveCatalog.push({ part: basePart, stockOut: false })
+    }
+  }
+
+  // Append custom user-added stock parts (not in static PARTS_CATALOG)
+  if (liveStock && liveStock.length > 0) {
+    for (const custom of liveStock) {
+      if (knownIds.has(custom.id)) continue
+      const alreadyMatched = effectiveCatalog.some(
+        (c) => c.part.name.toLowerCase() === custom.name.trim().toLowerCase(),
+      )
+      if (alreadyMatched || !custom.name.trim()) continue
+      const customAliases = Array.from(
+        new Set([
+          custom.name.trim().toLowerCase(),
+          ...(custom.aliases ?? []).map((a) => a.trim().toLowerCase()).filter(Boolean),
+        ]),
+      )
+      effectiveCatalog.push({
+        part: {
+          id: custom.id,
+          name: custom.name.trim(),
+          defaultPrice: custom.price > 0 ? custom.price : 150,
+          category: 'part',
+          detail: 'Shop stock item · 1 pc',
+          aliases: customAliases,
+          commonStockOrder: !custom.inStock,
+        },
+        stockOut: !custom.inStock,
+      })
+    }
+  }
+
+  const candidates = effectiveCatalog
+    .flatMap(({ part, stockOut }) =>
+      part.aliases.map((alias) => ({ part, alias, stockOut })),
+    )
+    .sort((a, b) => b.alias.length - a.alias.length)
 
   const consumed = new Array<boolean>(normalized.length).fill(false)
   const matchedPartIds = new Set<string>()
   const matches: MatchedCatalogPart[] = []
 
-  for (const { part, alias } of candidates) {
+  for (const { part, alias, stockOut } of candidates) {
     if (matchedPartIds.has(part.id)) continue
     const hasNonAscii = /[^\x00-\x7F]/.test(alias)
     const regex = hasNonAscii
@@ -735,12 +817,12 @@ export function findCatalogParts(text: string): MatchedCatalogPart[] {
       for (let i = start; i < end; i++) consumed[i] = true
       matchedPartIds.add(part.id)
 
-      // Look for a price right after the alias (within 24 chars, stopping at comma/conjunction)
-      const afterSlice = maskedForPrice.slice(end, Math.min(maskedForPrice.length, end + 28)).split(/[,.;]/)[0]
+      // Look for a price right after the alias (allowing condition filler words like "jal gaya", "toot gaya", "khatam")
+      const afterSlice = maskedForPrice.slice(end, Math.min(maskedForPrice.length, end + 36)).split(/[,.;]/)[0]
       const beforeSlice = maskedForPrice.slice(Math.max(0, start - 16), start).split(/[,.;]/).pop() ?? ''
 
       const afterPriceMatch = afterSlice.match(
-        /^\s*(?:ka|ke|ki|for|at|rs\.?|₹|charge|is|:|=)?\s*(?:₹|rs\.?)?\s*(\d{2,4})\b(?:\s*(?:ka|rs\.?|rupaye|rupees|\/-))?/i,
+        /^\s*(?:(?:jal|toot|tut|kat|ghis)\s+gaya|(?:kharab|khatam|kharaab|damage|broken|loose|badalna|marchali|veyyi)\s*(?:hai|ho\s+gaya)?|ka|ke|ki|for|at|rs\.?|₹|charge|is|:|=)?\s*(?:₹|rs\.?)?\s*(\d{2,4})\b(?:\s*(?:ka|rs\.?|rupaye|rupees|\/-))?/i,
       )
       const beforePriceMatch = beforeSlice.match(/(?:₹|rs\.?)?\s*(\d{2,4})\s*(?:ka|ke|ki|wala|wali)?\s*$/i)
 
@@ -754,6 +836,7 @@ export function findCatalogParts(text: string): MatchedCatalogPart[] {
         price: hasExplicitPrice ? parsedPrice : part.defaultPrice,
         hasExplicitPrice,
         index: start,
+        stockOut,
       })
       break
     }

@@ -4,8 +4,15 @@ import {
   findCatalogParts,
   maskNonPriceTokens,
   normalizeHinglishNumbers,
+  type LiveStockPartEntry,
   type PartCategory,
 } from '@/lib/partsCatalog'
+
+export interface ParseVoiceOptions {
+  defaultLabourRate?: number
+  liveStock?: LiveStockPartEntry[]
+  activeItemNames?: string[]
+}
 
 export type VoiceConfidence = 'high' | 'medium' | 'low'
 
@@ -31,6 +38,14 @@ export type ParsedVoiceResult =
       ordinal?: number
       plate?: string
       showHistory: boolean
+      confidence: 'high'
+      spokenReply: string
+      summary: string
+    }
+  | {
+      intent: 'SET_CUSTOMER_PHONE'
+      phone: string
+      plate?: string
       confidence: 'high'
       spokenReply: string
       summary: string
@@ -208,11 +223,30 @@ function cleanCustomName(raw: string): string {
     .trim()
 }
 
+function extractCustomerPhone(text: string): string | null {
+  const withCue = text.match(
+    /(?:customer|phone|mobile|whatsapp|contact|number|nambar|no\.?|నెంబర్)\s*(?:is|hai|:|-|=)?\s*(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5}|[6-9]\d{9})/i,
+  )
+  const standalone = text.match(/(?:^|\s)(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5}|[6-9]\d{9})(?:\s|$)/)
+  const raw = withCue?.[1] ?? standalone?.[1]
+  if (!raw) return null
+  const digits = raw.replace(/\D/g, '')
+  return digits.length === 10 ? digits : null
+}
+
 export function parseVoiceCommand(
   rawText: string,
   activePlate?: string,
-  defaultLabourRate = 350,
+  optionsOrLabourRate: number | ParseVoiceOptions = 350,
 ): ParsedVoiceResult {
+  const options: ParseVoiceOptions =
+    typeof optionsOrLabourRate === 'number'
+      ? { defaultLabourRate: optionsOrLabourRate }
+      : optionsOrLabourRate
+  const defaultLabourRate = options.defaultLabourRate ?? 350
+  const liveStock = options.liveStock
+  const activeItemNames = options.activeItemNames ?? []
+
   const trimmed = rawText.trim()
   if (!trimmed || trimmed.length < 3) {
     return {
@@ -232,9 +266,23 @@ export function parseVoiceCommand(
   const fullPlate = extractFullPlate(trimmed)
   const fourDigits = extractFourDigits(trimmed)
   const targetPlate = fullPlate ?? (fourDigits ? undefined : activePlate)
-  const matchedParts = findCatalogParts(trimmed)
+  const matchedParts = findCatalogParts(trimmed, liveStock)
   const vehicle = detectVehicleModel(trimmed)
   const shouldFlagOnCard = hasCardFlagSignal(trimmed)
+
+  // 0. Customer phone assignment (must come BEFORE absurdNumberMatch guard!)
+  const customerPhone = extractCustomerPhone(trimmed)
+  if (customerPhone) {
+    const plateRef = fullPlate ?? fourDigits ?? activePlate
+    return {
+      intent: 'SET_CUSTOMER_PHONE',
+      phone: customerPhone,
+      plate: plateRef,
+      confidence: 'high',
+      spokenReply: `Customer number ${customerPhone} save kar diya${plateRef ? ` ${plateRef} par` : ''}.`,
+      summary: `Customer phone ${customerPhone}${plateRef ? ` · ${plateRef}` : ''}`,
+    }
+  }
 
   // 0a. Navigate to a tab by voice (must come before all other checks)
   if (
@@ -242,7 +290,9 @@ export function parseVoiceCommand(
     !MARK_PAID_REGEX.test(normalized) &&
     !APPROVE_ESTIMATE_REGEX.test(normalized) &&
     !SEND_ESTIMATE_REGEX.test(normalized) &&
-    !ORDER_PARTS_REGEX.test(normalized) &&
+    !/\b(?:mangwa\w*|order\s+from|shop\s+se|shop\s+nunchi|dukhan\s+se|dukaan\s+se|market\s+se|order\s+karo)\b/i.test(
+      normalized,
+    ) &&
     !fullPlate &&
     !fourDigits &&
     matchedParts.length === 0 &&
@@ -510,16 +560,39 @@ export function parseVoiceCommand(
     }
   }
 
-  // 5. Remove Item
+  // 5. Remove Item (guarded: require an actual catalog part, labour keyword, or active card item match)
   if (REMOVE_ITEM_REGEX.test(normalized)) {
-    const targetName = matchedParts[0]?.part.name ?? cleanCustomName(trimmed)
-    return {
-      intent: 'REMOVE_ITEM',
-      targetName: targetName || 'item',
-      plate: targetPlate,
-      confidence: targetName ? 'high' : 'medium',
-      spokenReply: `${targetName || 'Item'} job card se hata diya.`,
-      summary: `Removed ${targetName || 'item'}${targetPlate ? ` · ${targetPlate}` : ''}`,
+    const cleanedTarget = cleanCustomName(trimmed)
+    const hasLabourWord = /\b(?:labour|labor|service|charge|rattle|noise)\b/i.test(normalized)
+    const matchingActiveItem =
+      cleanedTarget.length >= 3
+        ? activeItemNames.find((name) => {
+            const lowerName = name.toLowerCase()
+            const lowerTarget = cleanedTarget.toLowerCase()
+            return (
+              lowerName.includes(lowerTarget) ||
+              lowerTarget.includes(lowerName) ||
+              lowerTarget
+                .split(/\s+/)
+                .filter((w) => w.length >= 3)
+                .some((w) => lowerName.includes(w))
+            )
+          })
+        : undefined
+
+    const resolvedTarget =
+      matchedParts[0]?.part.name ??
+      (hasLabourWord ? 'labour' : matchingActiveItem)
+
+    if (resolvedTarget) {
+      return {
+        intent: 'REMOVE_ITEM',
+        targetName: resolvedTarget,
+        plate: targetPlate,
+        confidence: matchedParts.length > 0 || matchingActiveItem ? 'high' : 'medium',
+        spokenReply: `${resolvedTarget} job card se hata diya.`,
+        summary: `Removed ${resolvedTarget}${targetPlate ? ` · ${targetPlate}` : ''}`,
+      }
     }
   }
 
@@ -542,7 +615,9 @@ export function parseVoiceCommand(
               APPROVAL_ADDON_REGEX.test(normalized) ||
               (m.part.category === 'part' && resolvedPrice >= 500)
             const stock =
-              ORDER_PARTS_REGEX.test(normalized) || Boolean(m.part.commonStockOrder)
+              ORDER_PARTS_REGEX.test(normalized) ||
+              Boolean(m.stockOut) ||
+              (liveStock ? false : Boolean(m.part.commonStockOrder))
             return {
               name: m.part.name,
               detail: m.part.detail,
@@ -609,7 +684,9 @@ export function parseVoiceCommand(
         isExplicitAddon || (m.part.category === 'part' && resolvedPrice >= 500)
       const stock =
         m.part.category === 'part' &&
-        (isOrderRequested || Boolean(m.part.commonStockOrder))
+        (isOrderRequested ||
+          Boolean(m.stockOut) ||
+          (liveStock ? false : Boolean(m.part.commonStockOrder)))
       return {
         name: m.part.name,
         detail: needsApproval ? 'Added mid-repair · Needs approval' : m.part.detail,
