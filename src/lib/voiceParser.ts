@@ -12,6 +12,7 @@ export interface ParseVoiceOptions {
   defaultLabourRate?: number
   liveStock?: LiveStockPartEntry[]
   activeItemNames?: string[]
+  activeCustomerNames?: string[]
 }
 
 export type VoiceConfidence = 'high' | 'medium' | 'low'
@@ -36,7 +37,10 @@ export type ParsedVoiceResult =
   | {
       intent: 'SELECT_BAY'
       ordinal?: number
+      selectLast?: boolean
       plate?: string
+      modelQuery?: string
+      customerQuery?: string
       showHistory: boolean
       confidence: 'high'
       spokenReply: string
@@ -123,13 +127,13 @@ export type ParsedVoiceResult =
 
 // Navigation tab regex — matches Hinglish / Telugu / English tab commands
 const NAVIGATE_TAB_REGEX =
-  /(?:\b(?:admin(?:\s+(?:panel|settings?|page|tab))?|shop\s+settings?|settings?|garage\s+memory|memory\s+(?:tab|vault|page|open|kholo|karo|cheyyi|choodu|jao)|(?:go\s+to|open|show|kholo|dikhao|choodu)\s+(?:garage\s+memory|memory|parts\s+runner|stock|voice\s+log|activity\s+log|workshop(?:\s+floor)?|admin|settings?)|parts\s+runner(?:\s+(?:open|kholo|karo|cheyyi|tab))?|parts\s+tab|stock\s+(?:panel|table|tab|open|kholo|cheyyi|dikhao)|voice\s+log(?:\s+(?:open|kholo|karo|cheyyi))?|activity\s+log|workshop\s+floor|workshop(?:\s+(?:open|kholo|karo|cheyyi|tab))?|floor\s+(?:open|kholo|karo|cheyyi))\b|వర్క్‌షాప్|పార్ట్స్\s*రన్నర్|గ్యారేజ్\s*మెమరీ)/i
+  /(?:\b(?:admin(?:\s+(?:panel|settings?|page|tab))?|shop\s+settings?|settings?|garage\s+memory|memory\s+(?:tab|vault|page|open|kholo|karo|cheyyi|choodu|chudu|jao)|(?:go\s+to|switch\s+to|open|show|kholo|dikhao|choodu|chudu|chupinchu)\s+(?:garage\s+memory|memory|parts\s+runner|stock|voice\s+log|activity\s+log|workshop(?:\s+floor)?|admin|settings?)|parts\s+runner(?:\s+(?:open|kholo|karo|cheyyi|tab))?|parts\s+tab|stock\s+(?:panel|table|tab|open|kholo|cheyyi|dikhao)|voice\s+log(?:\s+(?:open|kholo|karo|cheyyi))?|activity\s+log|workshop\s+floor|workshop(?:\s+(?:open|kholo|karo|cheyyi|tab))?|floor\s+(?:open|kholo|karo|cheyyi))\b|వర్క్‌షాప్|పార్ట్స్\s*రన్నర్|గ్యారేజ్\s*మెమరీ)/i
 
 // Pure ordinal words (safe even before "di", "history", etc.) and cardinal words (require bay/bike/card/number context)
 const PURE_ORDINAL_MAP: Record<string, number> = {
   first: 1, '1st': 1, pehla: 1, pehli: 1, pehle: 1, pahla: 1, modati: 1, modatu: 1,
   second: 2, '2nd': 2, doosra: 2, doosri: 2, dusra: 2, dusri: 2, rendava: 2, rendovu: 2,
-  third: 3, '3rd': 3, teesra: 3, teesri: 3, tisra: 3, mudova: 3, muduva: 3,
+  third: 3, '3rd': 3, teesra: 3, teesri: 3, tisra: 3, mudova: 3, muduva: 3, moodava: 3,
   fourth: 4, '4th': 4, chautha: 4, chauthi: 4, naalugava: 4,
   fifth: 5, '5th': 5, paanchva: 5, panchva: 5, aidava: 5,
 }
@@ -145,29 +149,29 @@ const CARDINAL_BAY_MAP: Record<string, number> = {
 const PURE_ORDINAL_PATTERN = Object.keys(PURE_ORDINAL_MAP).join('|')
 const CARDINAL_BAY_PATTERN = Object.keys(CARDINAL_BAY_MAP).join('|')
 
-// Matches:
-// - Group 1: Pure ordinal + optional "di/ki/ka/bay/card/bike/number/wala/waala/one" (e.g. "first di history open cheyyi", "first di open karu", "second bike open karo")
-// - Group 2: Cardinal ONLY when followed by explicit bay/card/bike/number/wala (never matches "kar do" / "hata do")
-// - Group 3/4: "bay 2", "bay number 3", "card 1", "number 2"
+// Matches ordinals, "last/latest bay", or bay/card numbers 1-5
 const SELECT_BAY_REGEX = new RegExp(
   `(?:\\b(${PURE_ORDINAL_PATTERN})(?:\\s+(?:di|ki|ka|bay|card|bike|number|wala|waala|wali|one|no\\.?))?\\b|\\b(${CARDINAL_BAY_PATTERN})\\s+(?:bay|card|bike|number|wala|waala|wali|no\\.?)\\b|\\b(?:bay|card|bike)\\s*(?:number|no\\.?)?\\s*([1-5])\\b|\\b(?:number|no\\.?)\\s*([1-5])\\b)`,
   'i',
 )
+const SELECT_LAST_BAY_REGEX =
+  /\b(?:last|latest|aakhri|akhri)\s+(?:bay|card|bike|wala|waala|wali|history|record)\b/i
 const BAY_NAV_VERB_REGEX =
-  /\b(?:open|kholo|karu|karo|select|batao|dikhao|show|history|cheyyi|choodu|bay|card|bike|memory|record|records)\b/i
-const SHOW_HISTORY_IN_BAY = /\b(?:history|service\s+history|pichla|previous|purana|records?|vault|memory)\b/i
+  /\b(?:open|go\s+to|switch\s+to|kholo|karu|karo|select|batao|dikhao|show|chupinchu|history|past|previous|last\s+time|old|khata|cheyyi|choodu|chudu|bay|card|bike|memory|record|records)\b/i
+const SHOW_HISTORY_IN_BAY =
+  /\b(?:history|service\s+history|past|previous|last\s+time|old|pichli\s+baar|pichla|purana|records?|khata|vault|memory|mundu)\b/i
 
 const NOISE_MARKER_REGEX =
   /\b(?:uh+|um+|hmm+|khrr+|shhh+|noisy|noise|garbled|unclear|shayad|maybe|pata nahi)\b/i
 
 const APPROVAL_ADDON_REGEX =
-  /\b(?:jal gaya|add-?on|addon|extra|kharab|mid-?repair|needs? approval|approval|toot gaya|broken)\b/i
+  /\b(?:jal gaya|add-?on|addon|extra|kharab|mid-?repair|needs? approval|approval|toot gaya|broken|damaged|worn|poyindi)\b/i
 
 const ORDER_PARTS_REGEX =
   /(?:\b(?:shop\s+se\s+mangwa\w*|mangwa\w*|order\s+from\s+shop|parts\s+runner|out\s+of\s+stock|dukhan\s+se|dukaan\s+se|shop\s+nunchi|shop\s+lo\s+teesukura|market\s+se|order\s+karo)\b|షాప్\s*నుంచి)/i
 
 const RECALL_HISTORY_REGEX =
-  /(?:\b(?:pichli\s+baar|pichla|last\s+time(?:\s+em\s+chesam)?|history|memory|oil\s+kab|mundu\s+em|record|purana|previous|kab\s+badla|kab\s+hua)\b|హిస్టరీ)/i
+  /(?:\b(?:pichli\s+baar|pichla|last\s+time(?:\s+em\s+chesam)?|history|memory|oil\s+kab|mundu(?:\s+em)?|record|khata|purana|previous|past|kab\s+badla|kab\s+hua)\b|హిస్టరీ)/i
 
 const REMOVE_ITEM_REGEX =
   /(?:\b(?:hata\s+do|hatado|hatao|remove|nikal\s+do|nikaldo|nikalo|cancel|delete|teeseyi|teesei|theesey|drop)\b|తీయండి|తీసేయండి)/i
@@ -176,10 +180,10 @@ const CREATE_CUE_REGEX =
   /\b(?:naya card|new card|new job|create|banao|bana do|entry karo|open bay)\b/i
 
 const MARK_PAID_REGEX =
-  /(?:\b(?:pe\s+kar\s+diy[ae]|pe\s+kar\s+do|pe\s+kardiya|pay\s+kar\s+diy[ae]|pay\s+kardiye|pay\s+kardiya|pay\s+kar\s+do|paid\s+kar\s+do|paid\s+ho\s+gaya|mark\s+paid|payment\s+done|payment\s+ho\s+gaya|paisa\s+aa\s+gaya|paise\s+aa\s+gaye|paise\s+mil\s+gaye|paise\s+de\s+diye|paisa\s+de\s+diya|bill\s+paid|bill\s+clear|upi\s+done|payment\s+received|paisa\s+aaya|dabbulu\s+ichadu|dabbulu\s+ichaadu|dabbulu\s+vachayi|dabbulu\s+vachaayi|pay\s+chesadu|pay\s+chesaadu|payment\s+aipoyindi|payment\s+ayipoyindi|bill\s+kattesadu|bill\s+kattesaadu|bill\s+kattaru)\b|పేమెంట్\s*అయిపోయింది|డబ్బులు\s*ఇచ్చాడు|పేమెంట్\s*అయ్యింది|బిల్\s*కట్టేశాడు)/i
+  /(?:^paid[.!?…]*$|(?:\b(?:pe\s+kar\s+diy[ae]|pe\s+kar\s+do|pe\s+kardiya|pay\s+kar\s+diy[ae]|pay\s+kardiye|pay\s+kardiya|pay\s+kar\s+do|paid\s+kar\s+do|paid\s+ho\s+gaya|mark(?:ed)?\s+paid|payment\s+done|payment\s+received|payment\s+ho\s+gaya|settled|cleared|cash\s+received|upi\s+done|gpay\s+done|phonepe\s+done|paytm\s+done|paisa\s+aa\s+gaya|paise\s+aa\s+gaye|paise\s+mil\s+gaye|paise\s+de\s+diye|paisa\s+de\s+diya|hisab\s+clear|hisaab\s+clear|bill\s+paid|bill\s+clear|bill\s+zala|kaasu\s+kuduthutan|paisa\s+aaya|dabbulu\s+ichadu|dabbulu\s+ichaadu|paisalu\s+ichadu|dabbulu\s+vachayi|dabbulu\s+vachaayi|pay\s+chesadu|pay\s+chesaadu|payment\s+aipoyindi|payment\s+ayipoyindi|bill\s+kattesadu|bill\s+kattesaadu|bill\s+kattaru)\b|పేమెంట్\s*అయిపోయింది|డబ్బులు\s*ఇచ్చాడు|పేమెంట్\s*అయ్యింది|బిల్\s*కట్టేశాడు))/i
 
 const APPROVE_ESTIMATE_REGEX =
-  /(?:\b(?:approve|approved|customer\s+approved|ok\s+bol\s+diya|ok\s+kar\s+diya|haan\s+bol\s+diya|manzoor|approve\s+chesadu|approve\s+chesaadu|ok\s+cheppadu|ok\s+cheppaadu)\b|సరే\s*చెప్పాడు|అప్రూవ్)/i
+  /(?:\b(?:approve|approved|confirm|confirmed|customer\s+agreed|customer\s+said\s+yes|customer\s+approved|ok\s+bol\s+diya|ok\s+kar\s+diya|haan\s+bol\s+diya|manzoor|approve\s+chesadu|approve\s+chesaadu|ok\s+cheppadu|ok\s+cheppaadu)\b|సరే\s*చెప్పాడు|అప్రూవ్)/i
 
 const SEND_ESTIMATE_REGEX =
   /(?:\b(?:send\s+estimate|customer\s+ko\s+bhejo|whatsapp\s+bhejo|estimate\s+bhejo|whatsapp\s+estimate|estimate\s+send|bill\s+bhejo|whatsapp\s+pampu|bill\s+pampu|estimate\s+pampu)\b|వాట్సాప్\s*పంపు|బిల్\s*పంపు)/i
@@ -214,7 +218,7 @@ function extractFourDigits(text: string): string | null {
 function cleanCustomName(raw: string): string {
   return raw
     .replace(
-      /\b(?:uh+|um+|hmm+|khrr+|shhh+|maybe|shayad|rupees|rupaye|rupayalu|rs\.?|add karo|add cheyyi|add|veyyi|cheyyi|pettu|marchali|marchu|lagao|daalo|remove|hata do|nikal do|teeseyi|please|bhai)\b/gi,
+      /\b(?:uh+|um+|hmm+|khrr+|shhh+|maybe|shayad|rupees|rupaye|rupayalu|rs\.?|add\s+karo|add\s+cheyyi|add|put|include|install|replace|change|need|needs|broken|damaged|worn|new|daal\s+do|daal|dal|laga\s+do|laga|lagao|badal\s+do|badal|badla|taka|lava|podu|maathu|veyyi|veseyi|pettu|petteseyi|marchali|marchu|marcheyi|kavali|poyindi|chahiye|khatam|toot\s+gaya|jal\s+gaya|kharab|karo|kar\s+do|cheyyi|daalo|jodo|extra|remove|hata\s+do|nikal\s+do|teeseyi|please|bhai)\b/gi,
       ' ',
     )
     .replace(/₹|\d+/g, ' ')
@@ -246,6 +250,7 @@ export function parseVoiceCommand(
   const defaultLabourRate = options.defaultLabourRate ?? 350
   const liveStock = options.liveStock
   const activeItemNames = options.activeItemNames ?? []
+  const activeCustomerNames = options.activeCustomerNames ?? []
 
   const trimmed = rawText.trim()
   if (!trimmed || trimmed.length < 3) {
@@ -322,10 +327,11 @@ export function parseVoiceCommand(
     }
   }
 
-  // 0b. Select a bay by ordinal mention (e.g. "first di history open cheyyi", "first di open karu", "second bike open karo")
+  // 0b. Select a bay by ordinal or "last/latest" mention
   const bayMatch = SELECT_BAY_REGEX.exec(trimmed)
+  const isLastBay = SELECT_LAST_BAY_REGEX.test(trimmed)
   if (
-    bayMatch &&
+    (bayMatch || isLastBay) &&
     BAY_NAV_VERB_REGEX.test(trimmed) &&
     !MARK_PAID_REGEX.test(normalized) &&
     !APPROVE_ESTIMATE_REGEX.test(normalized) &&
@@ -335,9 +341,20 @@ export function parseVoiceCommand(
     matchedParts.length === 0 &&
     !CREATE_CUE_REGEX.test(normalized)
   ) {
-    const pureOrdinalWord = bayMatch[1]?.toLowerCase()
-    const cardinalWord = bayMatch[2]?.toLowerCase()
-    const bayNumStr = bayMatch[3] ?? bayMatch[4]
+    const showHistory = SHOW_HISTORY_IN_BAY.test(trimmed)
+    if (isLastBay) {
+      return {
+        intent: 'SELECT_BAY',
+        selectLast: true,
+        showHistory,
+        confidence: 'high',
+        spokenReply: `Last bay select kar diya${showHistory ? ' — history dikh rahi hai' : ''}.`,
+        summary: `Select last bay${showHistory ? ' + history' : ''}`,
+      }
+    }
+    const pureOrdinalWord = bayMatch?.[1]?.toLowerCase()
+    const cardinalWord = bayMatch?.[2]?.toLowerCase()
+    const bayNumStr = bayMatch?.[3] ?? bayMatch?.[4]
     const ordinal = pureOrdinalWord
       ? (PURE_ORDINAL_MAP[pureOrdinalWord] ?? null)
       : cardinalWord
@@ -345,7 +362,6 @@ export function parseVoiceCommand(
         : bayNumStr
           ? Number.parseInt(bayNumStr, 10)
           : null
-    const showHistory = SHOW_HISTORY_IN_BAY.test(trimmed)
     if (ordinal !== null) {
       return {
         intent: 'SELECT_BAY',
@@ -358,25 +374,51 @@ export function parseVoiceCommand(
     }
   }
 
-  // 0c. Plate-targeted bay select (e.g. "4421 open karo", "TS 09 4421 history batao")
+  // 0c. Plate, bike-model, or customer-targeted bay/history select
+  const matchedCustomer = activeCustomerNames.find((fullName) => {
+    const tokens = fullName.toLowerCase().split(/\s+/).filter((t) => t.length >= 3)
+    return tokens.some((tok) => new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(trimmed))
+  })
   if (
-    (fourDigits ?? fullPlate) &&
-    /\b(?:open|kholo|karu|select|batao|history|dikhao|show|cheyyi|choodu|memory|records?)\b/i.test(trimmed) &&
+    (fourDigits || fullPlate || vehicle || matchedCustomer) &&
+    BAY_NAV_VERB_REGEX.test(trimmed) &&
     matchedParts.length === 0 &&
     !CREATE_CUE_REGEX.test(normalized) &&
     !MARK_PAID_REGEX.test(normalized) &&
     !APPROVE_ESTIMATE_REGEX.test(normalized) &&
     !SEND_ESTIMATE_REGEX.test(normalized)
   ) {
-    const plateRef = fullPlate ?? fourDigits!
     const showHistory = SHOW_HISTORY_IN_BAY.test(trimmed)
-    return {
-      intent: 'SELECT_BAY',
-      plate: plateRef,
-      showHistory,
-      confidence: 'high',
-      spokenReply: `${plateRef} bay ${showHistory ? 'history ke saath ' : ''}open kar diya.`,
-      summary: `Select bay ${plateRef}${showHistory ? ' + history' : ''}`,
+    if (fullPlate || fourDigits) {
+      const plateRef = fullPlate ?? fourDigits!
+      return {
+        intent: 'SELECT_BAY',
+        plate: plateRef,
+        showHistory,
+        confidence: 'high',
+        spokenReply: `${plateRef} bay ${showHistory ? 'history ke saath ' : ''}open kar diya.`,
+        summary: `Select bay ${plateRef}${showHistory ? ' + history' : ''}`,
+      }
+    }
+    if (vehicle) {
+      return {
+        intent: 'SELECT_BAY',
+        modelQuery: vehicle.model,
+        showHistory,
+        confidence: 'high',
+        spokenReply: `${vehicle.model} ${showHistory ? 'history dikha raha hoon' : 'bay open kar diya'}.`,
+        summary: `Select ${vehicle.model}${showHistory ? ' + history' : ''}`,
+      }
+    }
+    if (matchedCustomer) {
+      return {
+        intent: 'SELECT_BAY',
+        customerQuery: matchedCustomer,
+        showHistory,
+        confidence: 'high',
+        spokenReply: `${matchedCustomer} ki bike ${showHistory ? 'history ke saath ' : ''}open kar di.`,
+        summary: `Select ${matchedCustomer}${showHistory ? ' + history' : ''}`,
+      }
     }
   }
 
@@ -478,22 +520,25 @@ export function parseVoiceCommand(
     }
   }
 
-  // 4. Inline Price Correction (e.g. "350 nahi 450", "350 kadu 450 cheyyi", "400 nai 450 labour karo", "not 350, 450", "450 instead of 350", "450 cheyyi")
+  // 4. Inline Price Correction (e.g. "350 nahi 450", "350 kadu 450 cheyyi", "make it 450", "change to 450", "350 to 450", "labour 450")
   const twoNumberFixMatch = normalized.match(
     /\b(\d{2,4})\s*(?:nahi|nai|nahin|na|kadu|kaadu|ko|se|to|->|→)\s*(?:[a-z]+\s+){0,3}(\d{2,4})\b/i,
   )
   const teluguTwoNumberMatch = normalized.match(/(\d{2,4})\s*కాదు\s*(\d{2,4})/)
   const notOldNewMatch = normalized.match(
-    /\b(?:not|no)\s+(\d{2,4})[,\s]+(?:make\s+it\s+|change\s+to\s+|it'?s\s+)?(\d{2,4})\b/i,
+    /\b(?:not|no)\s+(\d{2,4})[,\s]+(?:make\s+it\s+|make\s+|change\s+to\s+|set\s+to\s+|it'?s\s+)?(\d{2,4})\b/i,
   )
   const insteadOfMatch = normalized.match(
     /\b(\d{2,4})\s+instead\s+of\s+(\d{2,4})\b/i,
   )
   const insteadPrefixMatch = normalized.match(
-    /\binstead\s+of\s+(\d{2,4})[,\s]+(?:make\s+it\s+|put\s+)?(\d{2,4})\b/i,
+    /\binstead\s+of\s+(\d{2,4})[,\s]+(?:make\s+it\s+|make\s+|put\s+)?(\d{2,4})\b/i,
+  )
+  const makeItFixMatch = normalized.match(
+    /\b(?:make\s+it|change\s+to|set\s+to|update\s+to)\s+(\d{2,4})\b/i,
   )
   const singleTargetFixMatch = normalized.match(
-    /(?:\b(?:labour|labor|oil|pad|shoe|clutch|plug|filter|service|price|rate|amount)\s*(?:ko|ka|to|for|price)?\s*(\d{2,4})\s*(?:karo|kardo|kar\s+do|cheyyi|pettu|marchu|marchali|lagao|fix|update|set)?\b|(?:లేబర్|పని)\s*(\d{2,4}))/i,
+    /(?:\b(?:labour|labor|oil|pad|shoe|clutch|plug|filter|service|price|rate|amount)\s*(?:is|ko|ka|to|for|price|rate|charge)?\s*(\d{2,4})\s*(?:karo|kardo|kar\s+do|cheyyi|pettu|marchu|marchali|lagao|fix|update|set)?\b|(?:లేబర్|పని)\s*(\d{2,4}))/i,
   )
   const cheyyiFixMatch = normalized.match(
     /(?:\b(\d{2,4})\s*(?:karo|kardo|kar\s+do|cheyyi|pettu|marchu|marchali)\b|(\d{2,4})\s*(?:చెయ్యి|పెట్టు|మార్చాలి))/i,
@@ -505,10 +550,13 @@ export function parseVoiceCommand(
     notOldNewMatch ||
     insteadOfMatch ||
     insteadPrefixMatch ||
-    (/(?:\b(?:nahi|nai|nahin|kadu|kaadu|fix|update|change|karo|kardo|cheyyi|pettu|marchu|marchali|instead)\b|కాదు|చెయ్యి|పెట్టు|మార్చాలి)/i.test(
+    makeItFixMatch ||
+    (/(?:\b(?:nahi|nai|nahin|kadu|kaadu|fix|update|change|set|make|karo|kardo|cheyyi|pettu|marchu|marchali|instead)\b|కాదు|చెయ్యి|పెట్టు|మార్చాలి)/i.test(
       normalized,
     ) &&
-      !/\b(?:add|jal gaya|kharab|extra|lagao|daalo|naya|veyyi)\b/i.test(normalized) &&
+      !/\b(?:add|jal gaya|kharab|extra|lagao|daalo|naya|veyyi|put|include|install|replace)\b/i.test(
+        normalized,
+      ) &&
       !/వెయ్యి/.test(normalized) &&
       (singleTargetFixMatch || cheyyiFixMatch) &&
       !CREATE_CUE_REGEX.test(normalized) &&
@@ -535,13 +583,15 @@ export function parseVoiceCommand(
             ? Number.parseInt(insteadOfMatch[1], 10)
             : insteadPrefixMatch
               ? Number.parseInt(insteadPrefixMatch[2], 10)
-              : Number.parseInt(
-                  (singleTargetFixMatch?.[1] ??
-                    singleTargetFixMatch?.[2] ??
-                    cheyyiFixMatch?.[1] ??
-                    cheyyiFixMatch?.[2]) as string,
-                  10,
-                )
+              : makeItFixMatch
+                ? Number.parseInt(makeItFixMatch[1], 10)
+                : Number.parseInt(
+                    (singleTargetFixMatch?.[1] ??
+                      singleTargetFixMatch?.[2] ??
+                      cheyyiFixMatch?.[1] ??
+                      cheyyiFixMatch?.[2]) as string,
+                    10,
+                  )
     const targetHint =
       matchedParts[0]?.part.name ??
       (/(?:\b(?:labour|labor)\b|లేబర్|పని)/i.test(normalized) ? 'labour' : undefined)
@@ -707,11 +757,11 @@ export function parseVoiceCommand(
     }
   }
 
-  // Fallback custom add if user explicitly says "add ..." with a numeric price
+  // Fallback custom add if user speaks a Pan-India add/replace verb with a numeric price
   const customPrice = extractSpokenPrice(trimmed)
   const customName = cleanCustomName(trimmed)
   if (
-    (/(?:\b(?:add|add\s+cheyyi|veyyi|cheyyi|pettu|marchali|marchu|lagao|daalo|jodo|extra)\b|వెయ్యి|వేయండి|మార్చాలి)/i.test(
+    (/(?:\b(?:add|add\s+cheyyi|put|include|install|replace|change|need|needs|broken|damaged|worn|new|daal\s+do|daal|dal|laga\s+do|laga|badal\s+do|badal|kar\s+do|karo|chahiye|khatam|toot\s+gaya|jal\s+gaya|kharab|taka|lava|podu|maathu|veyyi|veseyi|cheyyi|pettu|petteseyi|marchali|marchu|marcheyi|kavali|poyindi|lagao|daalo|jodo|extra)\b|వెయ్యి|వేయండి|మార్చాలి)/i.test(
       normalized,
     )) &&
     customPrice !== null &&

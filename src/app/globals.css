@@ -134,6 +134,30 @@
 .customer-qr-block{display:flex;flex-direction:column;align-items:center;gap:8px}
 .customer-upi-app-link{margin-top:2px}
 
+/* Scrollable bay ledger, voice log & stock list without Voice Dock overlap */
+.expanded-main{min-height:0}
+.job-slip{overflow:hidden}
+.slip-rows{flex:1;min-height:0;overflow-y:auto;padding-right:2px}
+.voice-log{max-height:520px;overflow-y:auto}
+.stock-table{max-height:460px;overflow-y:auto}
+
+/* Multi-line auto-scrolling Live Transcript Tray above Voice Dock */
+.live-transcript-tray{position:fixed;z-index:8;left:50%;bottom:96px;transform:translateX(-50%);width:min(740px,calc(100% - 48px));padding:10px 14px;border:1.5px solid #242522;border-radius:12px;background:#faf9f2;color:#171817;box-shadow:0 4px 0 #24252222,0 14px 28px #17181722;animation:toastIn .16s ease-out}
+.transcript-tray-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-bottom:7px;margin-bottom:7px;border-bottom:1px solid #e3dfd2}
+.transcript-status{display:flex;align-items:center;gap:7px;font-size:11px}
+.transcript-status .handsfree-dot{width:8px;height:8px;border-radius:50%;background:#c94f3d;animation:micPulse .8s ease-in-out infinite alternate}
+.transcript-status strong{font-weight:750;color:#a83322}
+.transcript-countdown{padding:2px 7px;border-radius:12px;background:#fff0d6;color:#9a551c;font:700 9px var(--mono)}
+.transcript-tray-actions{display:flex;align-items:center;gap:6px}
+.tray-send-btn,.tray-cancel-btn{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border-radius:6px;font-size:10px;font-weight:700}
+.tray-send-btn{border:0;background:#36a366;color:#fff;box-shadow:0 2px 0 #236e44}
+.tray-send-btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+.tray-cancel-btn{border:1px solid #c9c4b5;background:#fff;color:#484940}
+.tray-cancel-btn:hover{border-color:#a83322;color:#a83322}
+.transcript-tray-body{max-height:112px;overflow-y:auto;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.45;color:#171817}
+.transcript-tray-body p{margin:0}
+.transcript-tray-body em{color:#777870;font-size:12px}
+
 @media(max-width:860px){
   .admin-grid{grid-template-columns:1fr}
   .admin-field-row{grid-template-columns:1fr}
@@ -145,4 +169,5 @@
 }
 @media(max-width:760px){
   .toast{bottom:188px}
+  .live-transcript-tray{bottom:164px;width:calc(100% - 20px);padding:9px 11px}
 }

@@ -544,6 +544,7 @@ export default function Page() {
         defaultLabourRate: shopSettings.defaultLabourRate,
         liveStock: liveStockEntries,
         activeItemNames: job?.items.map((i) => i.name) ?? [],
+        activeCustomerNames: jobs.map((j) => j.customer),
       })
 
       // Non-blocking hybrid cloud sync check if configured
@@ -565,25 +566,36 @@ export default function Page() {
         }
 
         case 'SELECT_BAY': {
-          if (parsed.plate) {
+          const focusFloorBay = (idx: number) => {
+            setSelected(idx)
+            setView('floor')
+            setMemory(parsed.showHistory)
+            if (parsed.showHistory) {
+              const targetPlate = floorJobs[idx].plate
+              const hist = serviceHistory[targetPlate]
+              const histReply = hist
+                ? `${targetPlate}: last oil ${hist.lastOil}. ${hist.visits[0] ?? ''}`
+                : parsed.spokenReply
+              feedback(histReply)
+              speakRef.current(histReply)
+              return true
+            }
+            return false
+          }
+
+          if (parsed.selectLast) {
+            if (floorJobs.length === 0) {
+              feedback('No open bays on Workshop Floor')
+              return
+            }
+            if (focusFloorBay(floorJobs.length - 1)) return
+          } else if (parsed.plate) {
             const clean = parsed.plate.replace(/\s+/g, '').toLowerCase()
             const idx = floorJobs.findIndex((j) =>
               j.plate.replace(/\s+/g, '').toLowerCase().includes(clean),
             )
             if (idx >= 0) {
-              setSelected(idx)
-              setView('floor')
-              setMemory(parsed.showHistory)
-              if (parsed.showHistory) {
-                const targetPlate = floorJobs[idx].plate
-                const hist = serviceHistory[targetPlate]
-                const histReply = hist
-                  ? `${targetPlate}: last oil ${hist.lastOil}. ${hist.visits[0] ?? ''}`
-                  : parsed.spokenReply
-                feedback(histReply)
-                speakRef.current(histReply)
-                return
-              }
+              if (focusFloorBay(idx)) return
             } else {
               const archived = jobs.find((j) =>
                 j.plate.replace(/\s+/g, '').toLowerCase().includes(clean),
@@ -596,22 +608,45 @@ export default function Page() {
                 return
               }
             }
+          } else if (parsed.modelQuery) {
+            const q = parsed.modelQuery.toLowerCase()
+            const shortBrand = q.split(/\s+/).pop() ?? q
+            const idx = floorJobs.findIndex(
+              (j) => j.model.toLowerCase().includes(q) || j.model.toLowerCase().includes(shortBrand),
+            )
+            if (idx >= 0) {
+              if (focusFloorBay(idx)) return
+            } else {
+              const archived = jobs.find(
+                (j) => j.model.toLowerCase().includes(q) || j.model.toLowerCase().includes(shortBrand),
+              )
+              if (archived) {
+                setOpenRecord(archived.plate)
+                setView('memory')
+              } else {
+                feedback(`No bike matching ${parsed.modelQuery}`)
+                return
+              }
+            }
+          } else if (parsed.customerQuery) {
+            const q = parsed.customerQuery.toLowerCase()
+            const idx = floorJobs.findIndex((j) => j.customer.toLowerCase().includes(q))
+            if (idx >= 0) {
+              if (focusFloorBay(idx)) return
+            } else {
+              const archived = jobs.find((j) => j.customer.toLowerCase().includes(q))
+              if (archived) {
+                setOpenRecord(archived.plate)
+                setView('memory')
+              } else {
+                feedback(`No customer matching ${parsed.customerQuery}`)
+                return
+              }
+            }
           } else if (parsed.ordinal !== undefined) {
             const zeroIdx = parsed.ordinal - 1
             if (zeroIdx >= 0 && zeroIdx < floorJobs.length) {
-              setSelected(zeroIdx)
-              setView('floor')
-              setMemory(parsed.showHistory)
-              if (parsed.showHistory) {
-                const targetPlate = floorJobs[zeroIdx].plate
-                const hist = serviceHistory[targetPlate]
-                const histReply = hist
-                  ? `${targetPlate}: last oil ${hist.lastOil}. ${hist.visits[0] ?? ''}`
-                  : parsed.spokenReply
-                feedback(histReply)
-                speakRef.current(histReply)
-                return
-              }
+              if (focusFloorBay(zeroIdx)) return
             } else {
               feedback(`Bay ${parsed.ordinal} nahi mili — ${floorJobs.length} open bays hain`)
               return
@@ -1008,6 +1043,8 @@ export default function Page() {
     micError,
     ttsEnabled,
     toggleTts,
+    cancelListening,
+    submitNow,
     toggleListening,
     toggleHandsFree,
     speak,
@@ -1017,6 +1054,14 @@ export default function Page() {
     onFinalTranscript: runCommand,
     onWakeWordDetected: handleWakeDetected,
   })
+
+  const transcriptBodyRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const el = transcriptBodyRef.current
+    if (el) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [interimTranscript, isListening])
 
   useEffect(() => {
     speakRef.current = speak
@@ -1528,7 +1573,7 @@ export default function Page() {
                           <small>{j.status === 'Pending Approval' ? '10:15 AM' : j.km}</small>
                         </div>
                         {memory && <div className="memory-note"><History size={15} /><span><b>Garage Memory:</b> Last Engine Oil changed {serviceHistory[j.plate]?.lastOil ?? j.visit} · Chain Slack Adjusted</span><button onClick={e => { e.stopPropagation(); setOpenRecord(j.plate); setView('memory') }}>View Full Record <ArrowRight size={12} /></button><button aria-label="Hide garage memory note" onClick={() => setMemory(false)}><X size={13} /></button></div>}
-                        <div className="job-slip"><div className="slip-caption"><span>PARTS &amp; LABOUR</span><span>QTY&nbsp;&nbsp;&nbsp; AMOUNT</span></div>{j.items.map((item, idx) => <div className={`slip-row ${item.status ? 'slip-attention' : ''}`} key={`${item.name}-${idx}`}><div className="slip-name"><span>{item.name}</span>{item.status === 'approval' && <small className="needs-approval">{money(item.price)} · Needs Approval</small>}{item.status === 'confirm' && <small className="confirm-price">Confirm Price? <button onClick={e => { e.stopPropagation(); confirmPrice(j, idx) }} aria-label="Confirm price"><Check size={12} /></button><button onClick={e => { e.stopPropagation(); removeItem(j, idx) }} aria-label="Remove item"><X size={12} /></button></small>}</div><small className="slip-meta">{item.detail}{item.ordered && <b className="ordered-tag"> · ORDERED</b>}{item.stock && <b className="order-needed-tag"> · NEEDS ORDER</b>}</small><b>{money(item.price)}</b></div>)}<div className="slip-total"><strong>Total</strong><b>{money(jBill)}</b></div></div>
+                        <div className="job-slip"><div className="slip-caption"><span>PARTS &amp; LABOUR</span><span>QTY&nbsp;&nbsp;&nbsp; AMOUNT</span></div><div className="slip-rows">{j.items.map((item, idx) => <div className={`slip-row ${item.status ? 'slip-attention' : ''}`} key={`${item.name}-${idx}`}><div className="slip-name"><span>{item.name}</span>{item.status === 'approval' && <small className="needs-approval">{money(item.price)} · Needs Approval</small>}{item.status === 'confirm' && <small className="confirm-price">Confirm Price? <button onClick={e => { e.stopPropagation(); confirmPrice(j, idx) }} aria-label="Confirm price"><Check size={12} /></button><button onClick={e => { e.stopPropagation(); removeItem(j, idx) }} aria-label="Remove item"><X size={12} /></button></small>}</div><small className="slip-meta">{item.detail}{item.ordered && <b className="ordered-tag"> · ORDERED</b>}{item.stock && <b className="order-needed-tag"> · NEEDS ORDER</b>}</small><b>{money(item.price)}</b></div>)}</div><div className="slip-total"><strong>Total</strong><b>{money(jBill)}</b></div></div>
                         <div className="expanded-actions"><button className="send-estimate" onClick={e => { e.stopPropagation(); updateJobByPlate(j.plate, cur => ({ ...cur, status: cur.status === 'Draft' ? 'Pending Approval' : cur.status })); openWhatsAppShareModal(j, true); addActivity('Estimate sent', `WhatsApp estimate · ${j.customer} · ${j.plate}`); feedback(`WhatsApp estimate ready for ${j.customer}`) }}><MessageCircle size={15} /> Send Estimate</button><button className="send-parts" onClick={e => { e.stopPropagation(); setView('parts'); feedback('Parts required added to runner') }}><ShoppingBag size={15} /> Parts Runner</button><a className="send-parts bay-live-link" href={buildCustomerLivePath(j.plate)} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} title="Open live customer screen in new tab"><ExternalLink size={13} /> Live Link</a></div>
                       </div>
                       <div className="phone-card" role="group" aria-label="Customer estimate and payment card. Activate to expand." tabIndex={0} onClick={e => { if (!(e.target instanceof Element) || !e.target.closest('button')) setPaymentPlate(j.plate) }} onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); setPaymentPlate(j.plate) } }} onMouseMove={e => { const r = e.currentTarget.getBoundingClientRect(); e.currentTarget.style.setProperty('--tilt-x', `${((e.clientY - r.top) / r.height - .5) * -6}deg`); e.currentTarget.style.setProperty('--tilt-y', `${((e.clientX - r.left) / r.width - .5) * 7}deg`) }} onMouseLeave={e => { e.currentTarget.style.setProperty('--tilt-x', '0deg'); e.currentTarget.style.setProperty('--tilt-y', '0deg') }}>
@@ -1714,6 +1759,34 @@ export default function Page() {
     {view === 'log' && <section className="secondary-screen"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><div className="secondary-heading"><span>VOICE LOG / THIS SHIFT</span><h2>Every word, accounted for.</h2><p>A live trail of the commands moving your workshop.</p></div><div className="voice-log">{activity.map((entry, i) => <div className="log-row" key={`${entry.time}-${i}`}><span>{String(i + 1).padStart(2, '0')}</span><time>{entry.time}</time><div><b>{entry.title}</b><small>{entry.text}</small></div><CheckCircle2 size={16} /></div>)}</div></section>}
     {view === 'memory' && <section className="secondary-screen memory-screen"><div className="memory-toolbar"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><button type="button" className="reset-demo-btn" onClick={resetDemo}><RotateCcw size={13} /> Reset Demo</button></div><div className="secondary-heading"><span>GARAGE MEMORY / RECORDS VAULT</span><h2>Every visit, kept in view.</h2><p>A live record of every vehicle, repair, approval and payment.</p></div><div className="vault-summary"><span><b>{jobs.length}</b> VEHICLES</span><span><b>{unpaidJobs.length}</b> OPEN BAYS</span><span><b>{money(jobs.reduce((sum, record) => sum + total(record), 0))}</b> RECORDED TOTAL</span></div><label className="vault-search"><History size={18} /><input value={memoryQuery} onChange={e => setMemoryQuery(e.target.value)} placeholder="Search 4-digit plate, vehicle model, or customer name" aria-label="Search garage memory" /><span>LIVE SEARCH</span></label><div className="memory-filters">{(['All Records', 'Active Bays', 'Paid Bills', 'Past Service History'] as MemoryFilter[]).map(filter => <button key={filter} className={memoryFilter === filter ? 'selected' : ''} onClick={() => setMemoryFilter(filter)}>{filter}{filter === 'All Records' && <b>{jobs.length}</b>}</button>)}</div><div className="memory-records">{filteredRecords.map(record => { const floorIdx = floorJobs.findIndex(candidate => candidate.plate === record.plate); const history = serviceHistory[record.plate] ?? { lastOil: record.visit, visits: [`${record.visit} · Service visit recorded`] }; const isOpen = openRecord === record.plate; return <article className="memory-record" key={record.plate}><div className="memory-record-head"><Plate value={record.plate} /><div><h3>{record.model}</h3><p>{record.customer} · Last visit {record.visit}</p></div><span className={`record-badge ${record.paid ? 'record-paid' : ''}`}>{record.paid ? 'PAID' : record.status.toUpperCase()}</span></div><div className="record-facts"><span><small>LAST OIL CHANGE</small><b>{history.lastOil}</b></span><span><small>VISITS IN RECORD</small><b>{history.visits.length}</b></span><span><small>ITEMIZED TOTAL</small><b>{money(total(record))}</b></span></div><div className="record-job"><div><b>Current job card</b><span>{record.items.map(item => `${item.name} ${money(item.price)}${item.ordered ? ' · Ordered' : item.stock ? ' · To order' : ''}`).join(' · ')}</span></div><strong>{money(total(record))}</strong></div>{isOpen && <div className="record-history"><b>Service history &amp; activity</b>{history.visits.map(visit => <div key={visit}><Clock3 size={14} />{visit}</div>)}{activity.filter(entry => entry.text.includes(record.plate)).slice(0, 4).map((entry, index) => <div key={`${entry.time}-${index}`}><Clock3 size={14} /><time>{entry.time}</time>{entry.title} · {entry.text}</div>)}<div><CheckCircle2 size={14} />{record.status} job · {record.items.length} line items · {money(total(record))}</div>{record.paid && <div><CheckCircle2 size={14} />Bill paid · {record.paidAt ?? record.visit}</div>}</div>}<div className="record-actions"><button onClick={() => setOpenRecord(isOpen ? null : record.plate)}>{isOpen ? 'Hide full record' : 'View full history'} <ArrowRight size={13} /></button>{!record.paid && floorIdx >= 0 && <button onClick={() => { setSelected(floorIdx); setView('floor') }}>Open active bay <ArrowRight size={13} /></button>}</div></article> })}{filteredRecords.length === 0 && <div className="empty-records"><History size={22} /><b>No matching garage records</b><span>Try a plate number, model, or customer name.</span></div>}</div></section>}
     {view === 'admin' && <section className="secondary-screen admin-screen"><div className="memory-toolbar"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><button type="button" className="reset-demo-btn" onClick={resetDemo}><RotateCcw size={13} /> Reset Defaults</button></div><div className="secondary-heading"><span>ADMIN / SHOP SETTINGS</span><h2>Your garage, your rules.</h2><p>Edit shop identity, UPI handle, WhatsApp number, and default labour rate.</p></div><div className="admin-grid"><form className="admin-form" onSubmit={e => { e.preventDefault(); try { window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(shopSettings)) } catch { /* ignore */ }; feedback('Settings saved — QR & WhatsApp updated'); speak('Settings save ho gayi') }}><div className="admin-field"><label htmlFor="adm-shop">Shop Name</label><input id="adm-shop" value={shopSettings.shopName} onChange={e => setShopSettings(p => ({ ...p, shopName: e.target.value }))} placeholder="Balaji Two-Wheeler Works" /></div><div className="admin-field"><label htmlFor="adm-upi">UPI ID (QR Handle)</label><input id="adm-upi" value={shopSettings.upiId} onChange={e => setShopSettings(p => ({ ...p, upiId: e.target.value }))} placeholder="yourshop@upi" /></div><div className="admin-field-row"><div className="admin-field"><label htmlFor="adm-mech">Mechanic Name</label><input id="adm-mech" value={shopSettings.mechName} onChange={e => setShopSettings(p => ({ ...p, mechName: e.target.value }))} placeholder="Ustaad" /></div><div className="admin-field"><label htmlFor="adm-labour">Default Labour Rate (₹)</label><input id="adm-labour" type="number" min={50} max={5000} value={shopSettings.defaultLabourRate} onChange={e => setShopSettings(p => ({ ...p, defaultLabourRate: Number.parseInt(e.target.value, 10) || 350 }))} /></div></div><div className="admin-field"><label htmlFor="adm-wa">WhatsApp / Phone Number</label><input id="adm-wa" type="tel" value={shopSettings.whatsapp} onChange={e => setShopSettings(p => ({ ...p, whatsapp: e.target.value }))} placeholder="919876543210 (optional country code)" /><small>Prefills recipient in WhatsApp share; leave blank to pick contact on WhatsApp.</small></div><button type="submit" className="admin-save"><Check size={15} /> Save Settings</button></form><aside className="admin-preview-card"><span>LIVE CUSTOMER BILL PREVIEW</span><h3>{shopSettings.shopName || DEFAULT_SHOP_SETTINGS.shopName}</h3><p>Mechanic: {shopSettings.mechName || 'Ustaad'} · Default Labour: {money(shopSettings.defaultLabourRate)}</p><div className="admin-qr-wrap"><QrCode value={paymentLink(floorJobs[0] ?? seedJobs[0], total(floorJobs[0] ?? seedJobs[0]), shopSettings)} size={132} /></div><b>{shopSettings.upiId || DEFAULT_SHOP_SETTINGS.upiId}</b><small>Saved locally &amp; synced live across open browser tabs via BroadcastChannel.</small></aside></div></section>}
+    {(isListening || wakeTriggered || interimTranscript.trim().length > 0) && (
+      <section className="live-transcript-tray" aria-live="polite" aria-label="Live spoken transcript">
+        <div className="transcript-tray-head">
+          <div className="transcript-status">
+            <span className="handsfree-dot" />
+            <strong>{wakeTriggered ? 'Ustaad Heard! Listening...' : 'Listening...'}</strong>
+            {silenceSecondsLeft !== null && (
+              <span className="transcript-countdown">Auto-send in {silenceSecondsLeft.toFixed(1)}s</span>
+            )}
+          </div>
+          <div className="transcript-tray-actions">
+            <button type="button" className="tray-send-btn" onClick={submitNow} disabled={!interimTranscript.trim()}>
+              <Send size={12} /> Send Now
+            </button>
+            <button type="button" className="tray-cancel-btn" onClick={cancelListening}>
+              <X size={12} /> Cancel
+            </button>
+          </div>
+        </div>
+        <div className="transcript-tray-body" ref={transcriptBodyRef}>
+          {interimTranscript ? (
+            <p>{interimTranscript}</p>
+          ) : (
+            <em>Speak your Hinglish, Telugu, Hindi, or English workshop command…</em>
+          )}
+        </div>
+      </section>
+    )}
     <footer className="voice-dock">
       <div className="mic-side">
         <button

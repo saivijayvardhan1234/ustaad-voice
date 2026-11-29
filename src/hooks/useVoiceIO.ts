@@ -90,6 +90,8 @@ export interface UseVoiceIOResult {
   toggleTts: () => boolean
   startListening: () => void
   stopListening: () => void
+  cancelListening: () => void
+  submitNow: () => void
   toggleListening: () => void
   toggleHandsFree: () => void
   speak: (text: string, langOverride?: string) => void
@@ -109,7 +111,7 @@ function mapMicError(errorCode: string): { message: string; fatal: boolean } {
     case 'not-allowed':
     case 'service-not-allowed':
       return {
-        message: 'Mic permission blocked — allow microphone or dictate via Wispr Flow.',
+        message: 'Mic permission blocked — re-enable microphone in browser site settings or dictate via Wispr Flow.',
         fatal: true,
       }
     case 'audio-capture':
@@ -118,6 +120,7 @@ function mapMicError(errorCode: string): { message: string; fatal: boolean } {
         fatal: true,
       }
     case 'no-speech':
+    case 'aborted':
       return {
         message: '',
         fatal: false,
@@ -132,8 +135,6 @@ function mapMicError(errorCode: string): { message: string; fatal: boolean } {
         message: 'Browser speech service offline — Wispr Flow & local parser active.',
         fatal: false,
       }
-    case 'aborted':
-      return { message: '', fatal: false }
     default:
       return {
         message: 'Mic unavailable — dictate via Wispr Flow or type below.',
@@ -182,7 +183,6 @@ function stripTrailingTriggerWord(text: string): {
 } {
   const trimmed = text.trim()
   if (!trimmed) return { triggered: false, cleaned: '' }
-  // Preserve "whatsapp bhejo", "estimate bhejo", "customer ko bhejo", "estimate send"
   if (/\b(?:whatsapp|estimate|ko)\s+bhejo[.!?…]*$/i.test(trimmed)) {
     return { triggered: false, cleaned: trimmed }
   }
@@ -227,12 +227,17 @@ export function useVoiceIO({
   const [micError, setMicError] = useState<string | null>(null)
   const [ttsEnabled, setTtsEnabled] = useState(true)
 
+  // Single-instance speech recognition state machine refs
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null)
+  const isRunningRef = useRef(false)
+  const isStartingRef = useRef(false)
+  const restartTimeoutRef = useRef<number | null>(null)
+  const pendingTargetPhaseRef = useRef<'standby' | 'capturing' | null>(null)
+  const rapidEndCountRef = useRef(0)
+
   const phaseRef = useRef<VoicePhase>('idle')
   const handsFreeRef = useRef(autoArm)
   const unlockedRef = useRef(!autoArm)
-  const lastActivityMsRef = useRef(0)
-  const lastErrorCodeRef = useRef<string | null>(null)
   const onFinalRef = useRef(onFinalTranscript)
   const onWakeRef = useRef(onWakeWordDetected)
   const ttsEnabledRef = useRef(ttsEnabled)
@@ -246,7 +251,6 @@ export function useVoiceIO({
   const silenceTimerRef = useRef<number | null>(null)
   const countdownIntervalRef = useRef<number | null>(null)
   const deadlineMsRef = useRef<number | null>(null)
-  const restartTimerRef = useRef<number | null>(null)
   const ttsResumeTimerRef = useRef<number | null>(null)
   const isSpeakingTtsRef = useRef(false)
   const pausedForTtsRef = useRef(false)
@@ -255,7 +259,6 @@ export function useVoiceIO({
   const intentionalStopRef = useRef(false)
   const langOverrideRef = useRef<string | null>(null)
   const teFallbackUsedRef = useRef(false)
-  const retryingLocaleRef = useRef(false)
 
   useEffect(() => {
     onFinalRef.current = onFinalTranscript
@@ -264,6 +267,13 @@ export function useVoiceIO({
   useEffect(() => {
     onWakeRef.current = onWakeWordDetected
   }, [onWakeWordDetected])
+
+  const clearRestartTimeout = useCallback(() => {
+    if (restartTimeoutRef.current !== null) {
+      window.clearTimeout(restartTimeoutRef.current)
+      restartTimeoutRef.current = null
+    }
+  }, [])
 
   const clearTimers = useCallback(() => {
     if (silenceTimerRef.current !== null) {
@@ -309,7 +319,9 @@ export function useVoiceIO({
       } else {
         setPhaseSync('idle')
         intentionalStopRef.current = true
-        if (recognitionRef.current) {
+        pendingTargetPhaseRef.current = null
+        clearRestartTimeout()
+        if (recognitionRef.current && (isRunningRef.current || isStartingRef.current)) {
           try {
             recognitionRef.current.stop()
           } catch {
@@ -322,7 +334,7 @@ export function useVoiceIO({
         onFinalRef.current(combined)
       }
     },
-    [resetCaptureBuffers, setPhaseSync],
+    [clearRestartTimeout, resetCaptureBuffers, setPhaseSync],
   )
 
   const armSilenceTimer = useCallback(
@@ -357,27 +369,33 @@ export function useVoiceIO({
         setMicError('Web Speech API unsupported in this browser — use Wispr Flow or type below.')
         setHandsFreeEnabled(false)
         handsFreeRef.current = false
+        setNeedsGestureUnlock(false)
         setPhaseSync('idle')
         return
       }
 
-      if (restartTimerRef.current !== null) {
-        window.clearTimeout(restartTimerRef.current)
-        restartTimerRef.current = null
-      }
+      clearRestartTimeout()
 
-      if (recognitionRef.current) {
-        intentionalStopRef.current = true
+      // Single-instance guard: NEVER call .start() if an instance is running or starting.
+      // Queue targetPhase and let the active instance stop cleanly so its onend starts the new one.
+      if (isRunningRef.current || isStartingRef.current || recognitionRef.current) {
+        pendingTargetPhaseRef.current = targetPhase
+        intentionalStopRef.current = false
+        setPhaseSync(targetPhase)
+        if (targetPhase === 'capturing') {
+          armSilenceTimer(committedBufferRef.current.trim().length > 0)
+        }
         try {
-          recognitionRef.current.abort()
+          recognitionRef.current?.abort()
         } catch {
           // ignore abort errors
         }
-        recognitionRef.current = null
+        return
       }
 
       fatalErrorRef.current = false
       intentionalStopRef.current = false
+      pendingTargetPhaseRef.current = null
       captureStartResultIdxRef.current = 0
       lastProcessedResultLenRef.current = 0
       stripWakeInSliceRef.current = false
@@ -397,14 +415,14 @@ export function useVoiceIO({
 
       recognition.onstart = () => {
         if (unmountedRef.current) return
-        lastActivityMsRef.current = Date.now()
-        lastErrorCodeRef.current = null
+        isStartingRef.current = false
+        isRunningRef.current = true
+        setMicError(null)
         setPhaseSync(phaseRef.current === 'idle' ? targetPhase : phaseRef.current)
       }
 
       recognition.onresult = (event: SpeechRecognitionEventLike) => {
         if (isSpeakingTtsRef.current) return
-        lastActivityMsRef.current = Date.now()
         lastProcessedResultLenRef.current = event.results.length
 
         let sliceFinal = ''
@@ -421,6 +439,9 @@ export function useVoiceIO({
         }
 
         const rawSlice = `${sliceFinal} ${sliceInterim}`.trim()
+        if (rawSlice.length > 0) {
+          rapidEndCountRef.current = 0
+        }
 
         if (phaseRef.current === 'standby') {
           const wake = stripWakePrefix(rawSlice)
@@ -468,34 +489,22 @@ export function useVoiceIO({
       }
 
       recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
-        lastActivityMsRef.current = Date.now()
-        lastErrorCodeRef.current = event.error
+        // 'no-speech' and 'aborted' are normal during silent standby; let onend handle calm restart
+        if (event.error === 'no-speech' || event.error === 'aborted') {
+          return
+        }
+
+        // Only fall back from te-IN to en-IN when the browser explicitly reports language-not-supported
         if (
           activeLocale === 'te-IN' &&
           !teFallbackUsedRef.current &&
-          (event.error === 'language-not-supported' ||
-            event.error === 'audio-capture' ||
-            event.error === 'no-speech')
+          event.error === 'language-not-supported'
         ) {
           teFallbackUsedRef.current = true
           langOverrideRef.current = 'en-IN'
-          retryingLocaleRef.current = true
-          const retryPhase: 'standby' | 'capturing' =
+          pendingTargetPhaseRef.current =
             phaseRef.current === 'capturing' ? 'capturing' : 'standby'
-          setMicError("Telugu speech unavailable here — retrying with 'en-IN' for Tenglish.")
-          try {
-            recognition.abort()
-          } catch {
-            // ignore abort errors
-          }
-          if (restartTimerRef.current !== null) {
-            window.clearTimeout(restartTimerRef.current)
-          }
-          restartTimerRef.current = window.setTimeout(() => {
-            if (!unmountedRef.current) {
-              startSessionRef.current(retryPhase)
-            }
-          }, 180)
+          setMicError("Telugu speech unsupported here — switching to 'en-IN' for Tenglish.")
           return
         }
 
@@ -506,6 +515,8 @@ export function useVoiceIO({
         if (mapped.fatal) {
           fatalErrorRef.current = true
           handsFreeRef.current = false
+          pendingTargetPhaseRef.current = null
+          clearRestartTimeout()
           setHandsFreeEnabled(false)
           setNeedsGestureUnlock(false)
           resetCaptureBuffers()
@@ -514,14 +525,10 @@ export function useVoiceIO({
       }
 
       recognition.onend = () => {
+        isStartingRef.current = false
+        isRunningRef.current = false
         recognitionRef.current = null
-        lastActivityMsRef.current = Date.now()
         if (unmountedRef.current) return
-
-        if (retryingLocaleRef.current) {
-          retryingLocaleRef.current = false
-          return
-        }
 
         // Preserve any captured words across automatic browser continuous-session resets
         if (phaseRef.current === 'capturing' && activeSessionTextRef.current.trim()) {
@@ -534,37 +541,65 @@ export function useVoiceIO({
           return
         }
 
-        if (intentionalStopRef.current || fatalErrorRef.current) {
+        if (fatalErrorRef.current) {
+          intentionalStopRef.current = false
+          pendingTargetPhaseRef.current = null
+          return
+        }
+
+        if (pendingTargetPhaseRef.current !== null) {
+          const nextPhase = pendingTargetPhaseRef.current
+          pendingTargetPhaseRef.current = null
+          intentionalStopRef.current = false
+          clearRestartTimeout()
+          restartTimeoutRef.current = window.setTimeout(() => {
+            restartTimeoutRef.current = null
+            if (!unmountedRef.current && !isSpeakingTtsRef.current) {
+              startSessionRef.current(nextPhase)
+            }
+          }, 150)
+          return
+        }
+
+        if (intentionalStopRef.current) {
           intentionalStopRef.current = false
           return
         }
 
-        // Auto-restart seamlessly in Hands-Free mode or while waiting out 4.5s capture buffer
+        // Single calm-backoff auto-restart in Hands-Free standby or while completing capture
         if (handsFreeRef.current || phaseRef.current === 'capturing') {
           const resumePhase: 'standby' | 'capturing' =
             phaseRef.current === 'capturing' ? 'capturing' : 'standby'
-          const retryDelayMs = lastErrorCodeRef.current === 'network' ? 1500 : 180
-          restartTimerRef.current = window.setTimeout(() => {
-            if (unmountedRef.current || isSpeakingTtsRef.current) return
+          rapidEndCountRef.current += 1
+          const backoffMs =
+            rapidEndCountRef.current <= 1 ? 500 : rapidEndCountRef.current === 2 ? 1000 : 1800
+          clearRestartTimeout()
+          restartTimeoutRef.current = window.setTimeout(() => {
+            restartTimeoutRef.current = null
+            if (unmountedRef.current || isSpeakingTtsRef.current || fatalErrorRef.current) return
             if (handsFreeRef.current || phaseRef.current === 'capturing') {
               startSessionRef.current(resumePhase)
             }
-          }, retryDelayMs)
+          }, backoffMs)
           return
         }
 
         setPhaseSync('idle')
       }
 
+      isStartingRef.current = true
       recognitionRef.current = recognition
       try {
         recognition.start()
       } catch {
+        isStartingRef.current = false
+        isRunningRef.current = false
+        recognitionRef.current = null
         setPhaseSync(handsFreeRef.current ? 'standby' : 'idle')
-        setMicError('Could not start microphone — try again or use Wispr Flow.')
+        setMicError('Could not start microphone — tap mic again or use Wispr Flow.')
       }
     },
-    [armSilenceTimer, commitCapturedCommand, language, resetCaptureBuffers, setPhaseSync],
+    [armSilenceTimer, clearRestartTimeout, commitCapturedCommand, language, resetCaptureBuffers, setPhaseSync],
   )
 
   useEffect(() => {
@@ -586,12 +621,20 @@ export function useVoiceIO({
     }
   }, [ttsEnabled])
 
-  // Auto-arm hands-free wake standby on first user gesture (satisfies browser mic policy)
+  // Auto-arm hands-free wake standby once on the first non-mic user gesture
   useEffect(() => {
     if (!autoArm || !isSupported || !needsGestureUnlock) return
 
+    const cleanup = () => {
+      window.removeEventListener('click', onFirstGesture)
+      window.removeEventListener('keydown', onFirstGesture)
+    }
+
     const onFirstGesture = (event: Event) => {
-      if (unlockedRef.current) return
+      if (unlockedRef.current) {
+        cleanup()
+        return
+      }
       if (
         event.type === 'click' &&
         event.target instanceof Element &&
@@ -599,56 +642,31 @@ export function useVoiceIO({
       ) {
         unlockedRef.current = true
         setNeedsGestureUnlock(false)
+        cleanup()
         return
       }
       unlockedRef.current = true
       setNeedsGestureUnlock(false)
+      cleanup()
       if (handsFreeRef.current && phaseRef.current === 'idle' && !fatalErrorRef.current) {
         startSessionRef.current('standby')
       }
     }
 
-    window.addEventListener('click', onFirstGesture, { passive: true })
-    window.addEventListener('keydown', onFirstGesture, { passive: true })
-    return () => {
-      window.removeEventListener('click', onFirstGesture)
-      window.removeEventListener('keydown', onFirstGesture)
-    }
+    window.addEventListener('click', onFirstGesture, { once: true, passive: true })
+    window.addEventListener('keydown', onFirstGesture, { once: true, passive: true })
+    return cleanup
   }, [autoArm, isSupported, needsGestureUnlock])
-
-  // Watchdog resilience: re-arm Chrome SpeechRecognition if standby silently stalls after inactivity
-  useEffect(() => {
-    if (!autoArm || !isSupported || !handsFreeEnabled || needsGestureUnlock) return
-    const timer = window.setInterval(() => {
-      if (
-        unmountedRef.current ||
-        !handsFreeRef.current ||
-        isSpeakingTtsRef.current ||
-        pausedForTtsRef.current ||
-        fatalErrorRef.current ||
-        intentionalStopRef.current
-      ) {
-        return
-      }
-      if (phaseRef.current === 'standby') {
-        const silentForMs =
-          lastActivityMsRef.current > 0 ? Date.now() - lastActivityMsRef.current : 0
-        if (recognitionRef.current === null || silentForMs > 45_000) {
-          startSessionRef.current('standby')
-        }
-      }
-    }, 10_000)
-    return () => window.clearInterval(timer)
-  }, [autoArm, handsFreeEnabled, isSupported, needsGestureUnlock])
 
   useEffect(() => {
     unmountedRef.current = false
     return () => {
       unmountedRef.current = true
       clearTimers()
-      if (restartTimerRef.current !== null) window.clearTimeout(restartTimerRef.current)
+      clearRestartTimeout()
       if (ttsResumeTimerRef.current !== null) window.clearTimeout(ttsResumeTimerRef.current)
-      if (recognitionRef.current) {
+      pendingTargetPhaseRef.current = null
+      if (recognitionRef.current && (isRunningRef.current || isStartingRef.current)) {
         intentionalStopRef.current = true
         try {
           recognitionRef.current.abort()
@@ -661,7 +679,7 @@ export function useVoiceIO({
         window.speechSynthesis.cancel()
       }
     }
-  }, [clearTimers])
+  }, [clearRestartTimeout, clearTimers])
 
   const resumeStandbyAfterTts = useCallback(() => {
     if (!isSpeakingTtsRef.current) return
@@ -670,7 +688,7 @@ export function useVoiceIO({
       window.clearTimeout(ttsResumeTimerRef.current)
       ttsResumeTimerRef.current = null
     }
-    if (!unmountedRef.current && pausedForTtsRef.current && handsFreeRef.current) {
+    if (!unmountedRef.current && pausedForTtsRef.current && handsFreeRef.current && !fatalErrorRef.current) {
       pausedForTtsRef.current = false
       startSessionRef.current('standby')
     } else {
@@ -690,7 +708,7 @@ export function useVoiceIO({
         synth.cancel()
 
         // Pause wake-word recognition briefly while TTS speaks so mic never hears itself
-        if (recognitionRef.current && phaseRef.current !== 'idle') {
+        if (recognitionRef.current && (isRunningRef.current || isStartingRef.current)) {
           pausedForTtsRef.current = true
           isSpeakingTtsRef.current = true
           try {
@@ -719,7 +737,6 @@ export function useVoiceIO({
         utterance.onend = () => resumeStandbyAfterTts()
         utterance.onerror = () => resumeStandbyAfterTts()
 
-        // Safety fallback in case browser speechSynthesis onend stalls
         const safetyMs = Math.min(8000, Math.max(2000, clean.length * 85))
         if (ttsResumeTimerRef.current !== null) {
           window.clearTimeout(ttsResumeTimerRef.current)
@@ -736,6 +753,26 @@ export function useVoiceIO({
     [language, resumeStandbyAfterTts],
   )
 
+  const cancelListening = useCallback(() => {
+    captureStartResultIdxRef.current = lastProcessedResultLenRef.current
+    resetCaptureBuffers()
+    if (handsFreeRef.current) {
+      setPhaseSync('standby')
+    } else {
+      setPhaseSync('idle')
+      intentionalStopRef.current = true
+      pendingTargetPhaseRef.current = null
+      clearRestartTimeout()
+      if (recognitionRef.current && (isRunningRef.current || isStartingRef.current)) {
+        try {
+          recognitionRef.current.stop()
+        } catch {
+          // ignore stop errors
+        }
+      }
+    }
+  }, [clearRestartTimeout, resetCaptureBuffers, setPhaseSync])
+
   const stopListening = useCallback(() => {
     if (phaseRef.current === 'capturing') {
       commitCapturedCommand()
@@ -744,21 +781,27 @@ export function useVoiceIO({
     resetCaptureBuffers()
     setPhaseSync('idle')
     intentionalStopRef.current = true
-    if (recognitionRef.current) {
+    pendingTargetPhaseRef.current = null
+    clearRestartTimeout()
+    if (recognitionRef.current && (isRunningRef.current || isStartingRef.current)) {
       try {
         recognitionRef.current.stop()
       } catch {
         // ignore stop errors
       }
     }
-  }, [commitCapturedCommand, resetCaptureBuffers, setPhaseSync])
+  }, [clearRestartTimeout, commitCapturedCommand, resetCaptureBuffers, setPhaseSync])
 
   const startListening = useCallback(() => {
     unlockedRef.current = true
     setNeedsGestureUnlock(false)
+    fatalErrorRef.current = false
+    rapidEndCountRef.current = 0
+    setMicError(null)
+    clearRestartTimeout()
     resetCaptureBuffers()
-    if (recognitionRef.current && phaseRef.current === 'standby') {
-      // Transition cleanly from standby to active capture on the live stream
+
+    if (recognitionRef.current && isRunningRef.current && phaseRef.current === 'standby') {
       playWakeChime()
       captureStartResultIdxRef.current = lastProcessedResultLenRef.current
       setPhaseSync('capturing')
@@ -766,7 +809,13 @@ export function useVoiceIO({
       return
     }
     startRecognitionSession('capturing')
-  }, [armSilenceTimer, resetCaptureBuffers, setPhaseSync, startRecognitionSession])
+  }, [armSilenceTimer, clearRestartTimeout, resetCaptureBuffers, setPhaseSync, startRecognitionSession])
+
+  const submitNow = useCallback(() => {
+    if (phaseRef.current === 'capturing') {
+      commitCapturedCommand()
+    }
+  }, [commitCapturedCommand])
 
   const toggleListening = useCallback(() => {
     unlockedRef.current = true
@@ -781,13 +830,19 @@ export function useVoiceIO({
   const toggleHandsFree = useCallback(() => {
     unlockedRef.current = true
     setNeedsGestureUnlock(false)
+    clearRestartTimeout()
+    fatalErrorRef.current = false
+    rapidEndCountRef.current = 0
+    setMicError(null)
+
     if (handsFreeRef.current) {
       handsFreeRef.current = false
       setHandsFreeEnabled(false)
+      pendingTargetPhaseRef.current = null
       resetCaptureBuffers()
       setPhaseSync('idle')
       intentionalStopRef.current = true
-      if (recognitionRef.current) {
+      if (recognitionRef.current && (isRunningRef.current || isStartingRef.current)) {
         try {
           recognitionRef.current.stop()
         } catch {
@@ -801,7 +856,7 @@ export function useVoiceIO({
     setHandsFreeEnabled(true)
     resetCaptureBuffers()
     startRecognitionSession('standby')
-  }, [resetCaptureBuffers, setPhaseSync, startRecognitionSession])
+  }, [clearRestartTimeout, resetCaptureBuffers, setPhaseSync, startRecognitionSession])
 
   const toggleTts = useCallback(() => {
     const nextValue = !ttsEnabledRef.current
@@ -830,6 +885,8 @@ export function useVoiceIO({
     toggleTts,
     startListening,
     stopListening,
+    cancelListening,
+    submitNow,
     toggleListening,
     toggleHandsFree,
     speak,

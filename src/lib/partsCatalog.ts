@@ -42,12 +42,15 @@ export const PARTS_CATALOG: CatalogPart[] = [
     detail: '1 L · 10W-30 / 20W-50',
     aliases: [
       'engine oil',
+      'ingine oil',
+      'enjin oil',
       'oil marchali',
       'ayil marchali',
       'oil veyyi',
       'ayil veyyi',
       'oil change',
       'engine tel',
+      'ingine tel',
       '20w50',
       '20w-50',
       '10w30',
@@ -56,6 +59,8 @@ export const PARTS_CATALOG: CatalogPart[] = [
       '10w-40',
       'mobil',
       'ayil',
+      'oile',
+      'oyil',
       'oil',
       'tel',
       'ఆయిల్',
@@ -69,14 +74,19 @@ export const PARTS_CATALOG: CatalogPart[] = [
     detail: 'Disc pad · 1 set',
     aliases: [
       'front brake pad',
+      'front brack pad',
       'front disc pad',
       'samne ka brake',
       'brake pad veyyi',
       'brake marchali',
       'brake pad',
+      'brack pad',
       'brayk pad',
       'front brake',
+      'front brack',
       'disc pad',
+      'brack',
+      'brayk',
       'బ్రేక్ ప్యాడ్',
       'బ్రేక్',
     ],
@@ -89,12 +99,14 @@ export const PARTS_CATALOG: CatalogPart[] = [
     detail: 'Drum shoe · 1 set',
     aliases: [
       'rear brake shoe',
+      'rear brack shoe',
       'venaka brake shoe',
       'brake shoe veyyi',
       'piche ka brake',
       'venaka brake',
       'brake lining',
       'brake shoe',
+      'brack shoe',
       'rear brake',
       'back brake',
       'వెనక బ్రేక్',
@@ -108,14 +120,21 @@ export const PARTS_CATALOG: CatalogPart[] = [
     detail: 'OEM friction kit · 1 set',
     aliases: [
       'clutch plate kit',
+      'cluch plate kit',
       'clutch plate marchu',
       'clutch plate marchali',
       'clutch jal gaya',
+      'cluch jal gaya',
       'clutch plate',
+      'cluch plate',
       'kalach plate',
       'klach plate',
       'clutch kit',
+      'cluch kit',
       'clutch set',
+      'cluch',
+      'kalach',
+      'klach',
       'క్లచ్ ప్లేట్',
       'క్లచ్',
     ],
@@ -158,9 +177,11 @@ export const PARTS_CATALOG: CatalogPart[] = [
     detail: 'NGK / Bosch · 1 pc',
     aliases: [
       'spark plug',
+      'sprak plug',
       'spak plug',
       'ispack plug',
       'ngk plug',
+      'sprak',
       'plug',
       'స్పార్క్ ప్లగ్',
     ],
@@ -171,7 +192,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
     defaultPrice: 220,
     category: 'part',
     detail: 'Paper / foam element · 1 pc',
-    aliases: ['air filter', 'hawa filter', 'air element', 'filter'],
+    aliases: ['air filter', 'air filtar', 'hawa filter', 'hawa filtar', 'air element', 'filtar', 'filter'],
   },
   {
     id: 'chain-sprocket-kit',
@@ -181,11 +202,15 @@ export const PARTS_CATALOG: CatalogPart[] = [
     detail: 'Chain + front & rear sprocket',
     aliases: [
       'chain sprocket kit',
+      'chane sprocket kit',
       'chain sprocket',
+      'chane sprocket',
       'chain pocket',
       'garari set',
       'chain set',
+      'chane set',
       'chain kit',
+      'chane kit',
       'sprocket',
       'చైన్ కిట్',
     ],
@@ -206,6 +231,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'chain tight',
       'chain spray',
       'chain lube',
+      'chane',
       'చైన్',
     ],
   },
@@ -267,10 +293,13 @@ export const PARTS_CATALOG: CatalogPart[] = [
     detail: 'Amber lens + bulb · 1 pc',
     aliases: [
       'side indicator',
+      'side indikater',
       'signal light',
       'turn light',
       'side light',
       'indigator',
+      'indikater',
+      'indiketor',
       'indicator',
       'blinker',
     ],
@@ -291,9 +320,11 @@ export const PARTS_CATALOG: CatalogPart[] = [
     detail: 'Jet wash & air-fuel set',
     aliases: [
       'carburetor cleaning',
+      'karburetor cleaning',
       'carburetor',
       'carborator',
       'karburetor',
+      'karburator',
       'jet cleaning',
       'carb clean',
     ],
@@ -308,6 +339,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'tyre puncture',
       'panchar lagana',
       'puncture',
+      'pankchar',
       'panchar',
       'puncher',
       'flat tyre',
@@ -515,8 +547,16 @@ export const PARTS_CATALOG: CatalogPart[] = [
     defaultPrice: 1450,
     category: 'part',
     detail: 'Hydraulic suspension pair',
-    aliases: ['shock absorber', 'rear shocker', 'suspension', 'shocker', 'damper'],
+    aliases: ['shock absorber', 'rear shocker', 'suspension', 'shokar', 'shocker', 'damper'],
     commonStockOrder: true,
+  },
+  {
+    id: 'gear-shifter-check',
+    name: 'Gear Lever & Clutch Linkage',
+    defaultPrice: 180,
+    category: 'labour',
+    detail: 'Gear lever adjust & linkage tune',
+    aliases: ['gear lever', 'gear pedal', 'gear tight', 'gear loose', 'geyar', 'giyar'],
   },
   {
     id: 'wheel-bearing-set',
@@ -710,6 +750,70 @@ export function detectVehicleModel(text: string): DetectedVehicle | null {
   return null
 }
 
+const FUZZY_STOP_WORDS = new Set([
+  'pulsar', 'pulser', 'activa', 'apache', 'splendor', 'jupiter', 'bullet', 'classic', 'access', 'deluxe', 'shine',
+  'badla', 'badlo', 'badal', 'lagao', 'daalo', 'pettu', 'petteseyi', 'veseyi', 'marchu', 'marchali', 'marcheyi',
+  'cheyyi', 'kholo', 'batao', 'dikhao', 'choodu', 'chudu', 'chupinchu', 'history', 'memory', 'record', 'khata',
+  'customer', 'number', 'phone', 'mobile', 'whatsapp', 'approve', 'approved', 'confirm', 'payment', 'settled',
+  'cleared', 'received', 'rupees', 'rupaye', 'rupayalu', 'dabbulu', 'paisalu', 'hazaar', 'vandalu', 'pichli',
+  'previous', 'khatam', 'kharab', 'kharaab', 'broken', 'damaged', 'taka', 'lava', 'podu', 'maathu', 'kavali',
+  'poyindi', 'chahiye', 'needed', 'replace', 'change', 'install', 'include', 'mechanic', 'workshop', 'admin',
+])
+
+function normalizePhonetic(word: string): string {
+  return word
+    .toLowerCase()
+    .replace(/ph/g, 'f')
+    .replace(/ck/g, 'k')
+    .replace(/ee/g, 'i')
+    .replace(/oo/g, 'u')
+    .replace(/aa/g, 'a')
+    .replace(/([a-z])\1+/g, '$1')
+}
+
+function damerauLevenshtein(a: string, b: string): number {
+  const m = a.length
+  const n = b.length
+  if (Math.abs(m - n) > 2) return 99
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0))
+  for (let i = 0; i <= m; i++) dp[i][0] = i
+  for (let j = 0; j <= n; j++) dp[0][j] = j
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      let d = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost)
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d = Math.min(d, dp[i - 2][j - 2] + 1)
+      }
+      dp[i][j] = d
+    }
+  }
+  return dp[m][n]
+}
+
+function extractClausePrice(
+  maskedForPrice: string,
+  start: number,
+  end: number,
+  defaultPrice: number,
+): { price: number; hasExplicitPrice: boolean } {
+  const afterSlice = maskedForPrice.slice(end, Math.min(maskedForPrice.length, end + 40)).split(/[,.;]/)[0]
+  const beforeSlice = maskedForPrice.slice(Math.max(0, start - 18), start).split(/[,.;]/).pop() ?? ''
+
+  const afterPriceMatch = afterSlice.match(
+    /^\s*(?:(?:jal|toot|tut|kat|ghis)\s+gaya|(?:kharab|khatam|kharaab|damage|damaged|broken|worn|loose|badal(?:na|do)?|taka|lava|podu|maathu|lagao|laga(?:\s+do)?|daal(?:o|\s+do)?|pettu|petteseyi|veseyi|veyyi|marcheyi|marchali|kavali|poyindi|chahiye|replace|change|needed|new)\s*(?:hai|ho\s+gaya)?|ka|ke|ki|for|at|rs\.?|₹|charge|is|:|=)?\s*(?:₹|rs\.?)?\s*(\d{2,4})\b(?:\s*(?:ka|rs\.?|rupaye|rupees|\/-))?/i,
+  )
+  const beforePriceMatch = beforeSlice.match(/(?:₹|rs\.?)?\s*(\d{2,4})\s*(?:ka|ke|ki|wala|wali)?\s*$/i)
+
+  const rawPriceStr = afterPriceMatch?.[1] ?? beforePriceMatch?.[1]
+  const parsedPrice = rawPriceStr ? Number.parseInt(rawPriceStr, 10) : NaN
+  const hasExplicitPrice = Number.isFinite(parsedPrice) && parsedPrice >= 10 && parsedPrice <= 25000
+  return {
+    price: hasExplicitPrice ? parsedPrice : defaultPrice,
+    hasExplicitPrice,
+  }
+}
+
 export function findCatalogParts(
   text: string,
   liveStock?: LiveStockPartEntry[],
@@ -794,6 +898,7 @@ export function findCatalogParts(
   const matchedPartIds = new Set<string>()
   const matches: MatchedCatalogPart[] = []
 
+  // Pass 1: exact boundary / Telugu script matching
   for (const { part, alias, stockOut } of candidates) {
     if (matchedPartIds.has(part.id)) continue
     const hasNonAscii = /[^\x00-\x7F]/.test(alias)
@@ -817,28 +922,74 @@ export function findCatalogParts(
       for (let i = start; i < end; i++) consumed[i] = true
       matchedPartIds.add(part.id)
 
-      // Look for a price right after the alias (allowing condition filler words like "jal gaya", "toot gaya", "khatam")
-      const afterSlice = maskedForPrice.slice(end, Math.min(maskedForPrice.length, end + 36)).split(/[,.;]/)[0]
-      const beforeSlice = maskedForPrice.slice(Math.max(0, start - 16), start).split(/[,.;]/).pop() ?? ''
-
-      const afterPriceMatch = afterSlice.match(
-        /^\s*(?:(?:jal|toot|tut|kat|ghis)\s+gaya|(?:kharab|khatam|kharaab|damage|broken|loose|badalna|marchali|veyyi)\s*(?:hai|ho\s+gaya)?|ka|ke|ki|for|at|rs\.?|₹|charge|is|:|=)?\s*(?:₹|rs\.?)?\s*(\d{2,4})\b(?:\s*(?:ka|rs\.?|rupaye|rupees|\/-))?/i,
+      const { price, hasExplicitPrice } = extractClausePrice(
+        maskedForPrice,
+        start,
+        end,
+        part.defaultPrice,
       )
-      const beforePriceMatch = beforeSlice.match(/(?:₹|rs\.?)?\s*(\d{2,4})\s*(?:ka|ke|ki|wala|wali)?\s*$/i)
-
-      const rawPriceStr = afterPriceMatch?.[1] ?? beforePriceMatch?.[1]
-      const parsedPrice = rawPriceStr ? Number.parseInt(rawPriceStr, 10) : NaN
-      const hasExplicitPrice = Number.isFinite(parsedPrice) && parsedPrice >= 10 && parsedPrice <= 25000
-
       matches.push({
         part,
         matchedAlias: hit[0],
-        price: hasExplicitPrice ? parsedPrice : part.defaultPrice,
+        price,
         hasExplicitPrice,
         index: start,
         stockOut,
       })
       break
+    }
+  }
+
+  // Pass 2: lightweight phonetic + Damerau-Levenshtein fallback on unconsumed >= 5-char tokens
+  const fuzzyAliases = candidates.filter(
+    (c) => !/[^\x00-\x7F]/.test(c.alias) && !c.alias.includes(' ') && c.alias.length >= 5,
+  )
+  const wordRegex = /\b[a-z]{5,18}\b/g
+  let wordHit: RegExpExecArray | null
+  while ((wordHit = wordRegex.exec(normalized)) !== null) {
+    const token = wordHit[0]
+    if (FUZZY_STOP_WORDS.has(token)) continue
+    const start = wordHit.index
+    const end = start + token.length
+    let overlaps = false
+    for (let i = start; i < end; i++) {
+      if (consumed[i]) {
+        overlaps = true
+        break
+      }
+    }
+    if (overlaps) continue
+
+    const phonToken = normalizePhonetic(token)
+    let best: { part: CatalogPart; alias: string; stockOut: boolean; dist: number } | null = null
+    for (const cand of fuzzyAliases) {
+      if (matchedPartIds.has(cand.part.id)) continue
+      const maxDist = cand.alias.length >= 7 ? 2 : 1
+      const rawDist = damerauLevenshtein(token, cand.alias)
+      const phonDist = damerauLevenshtein(phonToken, normalizePhonetic(cand.alias))
+      const dist = Math.min(rawDist, phonDist)
+      if (dist <= maxDist && (!best || dist < best.dist)) {
+        best = { ...cand, dist }
+      }
+    }
+
+    if (best) {
+      for (let i = start; i < end; i++) consumed[i] = true
+      matchedPartIds.add(best.part.id)
+      const { price, hasExplicitPrice } = extractClausePrice(
+        maskedForPrice,
+        start,
+        end,
+        best.part.defaultPrice,
+      )
+      matches.push({
+        part: best.part,
+        matchedAlias: token,
+        price,
+        hasExplicitPrice,
+        index: start,
+        stockOut: best.stockOut,
+      })
     }
   }
 
