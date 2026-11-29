@@ -1,7 +1,54 @@
 import { NextResponse } from 'next/server'
-import { parseVoiceCommand } from '@/lib/voiceParser'
+import {
+  parseVoiceCommand,
+  parseVoiceCommands,
+  type ParseVoiceOptions,
+  type ParsedVoiceResult,
+} from '@/lib/voiceParser'
+import type { LiveStockPartEntry } from '@/lib/partsCatalog'
 
 export const dynamic = 'force-dynamic'
+
+const VALID_CLOUD_INTENTS = new Set([
+  'NAVIGATE_TAB',
+  'SELECT_BAY',
+  'SET_CUSTOMER_PHONE',
+  'SET_CUSTOMER_NAME',
+  'SET_DEADLINE',
+  'CREATE_JOB_CARD',
+  'RECALL_HISTORY',
+  'UPDATE_PRICE',
+  'REMOVE_ITEM',
+  'ADD_ITEM',
+  'ORDER_PARTS',
+  'WORKFLOW_ACTION',
+  'UNDO_LAST',
+  'VOICE_UI_ACTION',
+  'READ_SUMMARY',
+])
+
+function sanitizeCloudResult(raw: unknown): ParsedVoiceResult | null {
+  if (!raw || typeof raw !== 'object') return null
+  const obj = raw as Record<string, unknown>
+  if (typeof obj.intent !== 'string' || !VALID_CLOUD_INTENTS.has(obj.intent)) {
+    return null
+  }
+  const conf = obj.confidence === 'high' || obj.confidence === 'medium' ? obj.confidence : 'medium'
+  const spokenReply =
+    typeof obj.spokenReply === 'string' && obj.spokenReply.trim()
+      ? obj.spokenReply.trim()
+      : 'Command processed by Hybrid AI.'
+  const summary =
+    typeof obj.summary === 'string' && obj.summary.trim()
+      ? obj.summary.trim()
+      : spokenReply
+  return {
+    ...(obj as Record<string, unknown>),
+    confidence: conf,
+    spokenReply,
+    summary,
+  } as unknown as ParsedVoiceResult
+}
 
 export async function GET() {
   const configured = Boolean(process.env.GEMINI_API_KEY?.trim())
@@ -14,14 +61,44 @@ export async function GET() {
 export async function POST(request: Request) {
   let text = ''
   let activePlate: string | undefined
+  let currentView = 'floor'
+  const options: ParseVoiceOptions = {}
 
   try {
     const body = (await request.json()) as {
       text?: unknown
       activePlate?: unknown
+      defaultLabourRate?: unknown
+      defaultRtoPrefix?: unknown
+      liveStock?: unknown
+      activePlates?: unknown
+      activeItemNames?: unknown
+      activeCustomerNames?: unknown
+      currentView?: unknown
     }
     text = typeof body.text === 'string' ? body.text.trim() : ''
     activePlate = typeof body.activePlate === 'string' ? body.activePlate : undefined
+    currentView = typeof body.currentView === 'string' ? body.currentView : 'floor'
+    if (typeof body.defaultLabourRate === 'number' && Number.isFinite(body.defaultLabourRate)) {
+      options.defaultLabourRate = body.defaultLabourRate
+    }
+    if (typeof body.defaultRtoPrefix === 'string' && body.defaultRtoPrefix.trim()) {
+      options.defaultRtoPrefix = body.defaultRtoPrefix.trim()
+    }
+    if (Array.isArray(body.liveStock)) {
+      options.liveStock = body.liveStock as LiveStockPartEntry[]
+    }
+    if (Array.isArray(body.activePlates)) {
+      options.activePlates = body.activePlates.filter((x): x is string => typeof x === 'string')
+    }
+    if (Array.isArray(body.activeItemNames)) {
+      options.activeItemNames = body.activeItemNames.filter((x): x is string => typeof x === 'string')
+    }
+    if (Array.isArray(body.activeCustomerNames)) {
+      options.activeCustomerNames = body.activeCustomerNames.filter(
+        (x): x is string => typeof x === 'string',
+      )
+    }
   } catch {
     return NextResponse.json(
       {
@@ -33,13 +110,16 @@ export async function POST(request: Request) {
     )
   }
 
+  const localCommands = text ? parseVoiceCommands(text, activePlate, options) : []
+  const localParsed = localCommands[0] ?? (text ? parseVoiceCommand(text, activePlate, options) : null)
+
   const apiKey = process.env.GEMINI_API_KEY?.trim()
   if (!apiKey) {
-    const localParsed = text ? parseVoiceCommand(text, activePlate) : null
     return NextResponse.json({
       mode: 'local',
       keyConfigured: false,
       message: 'GEMINI_API_KEY not set — running Zero-Key Local Voice Engine',
+      commands: localCommands,
       parsed: localParsed,
     })
   }
@@ -49,6 +129,7 @@ export async function POST(request: Request) {
       mode: 'hybrid',
       keyConfigured: true,
       message: 'No text provided',
+      commands: [],
       parsed: null,
     })
   }
@@ -56,10 +137,25 @@ export async function POST(request: Request) {
   try {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`
     const prompt = [
-      'Extract structured workshop intent JSON for an Indian two-wheeler mechanic command.',
-      `Active vehicle plate: ${activePlate ?? 'none'}.`,
-      `Command: "${text}".`,
-      'Return JSON with keys: intent (NAVIGATE_TAB|SELECT_BAY|SET_CUSTOMER_PHONE|CREATE_JOB_CARD|RECALL_HISTORY|UPDATE_PRICE|REMOVE_ITEM|ADD_ITEM|ORDER_PARTS|WORKFLOW_ACTION|UNCERTAIN_INPUT), summary (string), spokenReply (short Hinglish string).',
+      'You are an NLU parser for UstaadVoice, a hands-free garage console for Indian two-wheeler/auto mechanics (Hinglish, Hindi, Telugu, Kannada, English).',
+      `Context: activePlate=${activePlate ?? 'none'}, currentView=${currentView}, defaultLabourRate=${options.defaultLabourRate ?? 350}, defaultRtoPrefix=${options.defaultRtoPrefix ?? 'TS 09'}, openPlates=[${(options.activePlates ?? []).join(', ')}], activeCustomers=[${(options.activeCustomerNames ?? []).join(', ')}], activeItems=[${(options.activeItemNames ?? []).join(', ')}].`,
+      `Utterance: "${text}".`,
+      'Return JSON representing a ParsedVoiceResult (or { "commands": [...] } for multiple actions) using ONLY intents:',
+      'CREATE_JOB_CARD (plate, vehicleModel, color: "orange"|"blue"|"green", items: [{ name, detail, price, category: "part"|"labour", needsApproval, stock }]),',
+      'ADD_ITEM (items, targetPlate?, targetCustomer?, targetModel?),',
+      'UPDATE_PRICE (newPrice, oldPrice?, targetHint?, targetPlate?, targetCustomer?, targetModel?),',
+      'REMOVE_ITEM (targetName, targetPlate?, targetCustomer?, targetModel?),',
+      'ORDER_PARTS (parts, targetPlate?, targetCustomer?, targetModel?),',
+      'SET_CUSTOMER_NAME (customerName, targetPlate?, targetCustomer?, targetModel?),',
+      'SET_CUSTOMER_PHONE (phone, targetPlate?, targetCustomer?, targetModel?),',
+      'SET_DEADLINE (deadline, targetPlate?, targetCustomer?, targetModel?),',
+      'NAVIGATE_TAB (tab: "floor"|"parts"|"log"|"memory"|"admin"),',
+      'SELECT_BAY (ordinal?, bayIndex?, selectLast?, plate?, modelQuery?, customerQuery?, showHistory: boolean),',
+      'VOICE_UI_ACTION (uiAction: "NEXT_BAY"|"PREV_BAY"|"OPEN_PAY"|"CLOSE_MODAL"),',
+      'WORKFLOW_ACTION (action: "SEND_ESTIMATE"|"APPROVE_ESTIMATE"|"MARK_PAID", plate?, targetCustomer?, targetModel?),',
+      'RECALL_HISTORY (plateQuery?, targetCustomer?, targetModel?),',
+      'UNDO_LAST, READ_SUMMARY (scope: "ACTIVE_BILL"|"DAILY_KHATA").',
+      'Include confidence ("high"|"medium"), summary (short label), spokenReply (short Hinglish reply).',
     ].join(' ')
 
     const response = await fetch(endpoint, {
@@ -70,18 +166,18 @@ export async function POST(request: Request) {
         generationConfig: {
           responseMimeType: 'application/json',
           temperature: 0.1,
-          maxOutputTokens: 256,
+          maxOutputTokens: 512,
         },
       }),
       signal: AbortSignal.timeout(4500),
     })
 
     if (!response.ok) {
-      const localParsed = parseVoiceCommand(text, activePlate)
       return NextResponse.json({
         mode: 'local',
         keyConfigured: true,
         fallbackReason: `Gemini HTTP ${response.status}`,
+        commands: localCommands,
         parsed: localParsed,
       })
     }
@@ -101,18 +197,30 @@ export async function POST(request: Request) {
       }
     }
 
+    const cloudListRaw =
+      cloudHint && typeof cloudHint === 'object' && Array.isArray((cloudHint as { commands?: unknown[] }).commands)
+        ? (cloudHint as { commands: unknown[] }).commands
+        : [cloudHint]
+    const validCloudCommands = cloudListRaw
+      .map(sanitizeCloudResult)
+      .filter((c): c is ParsedVoiceResult => c !== null)
+
+    const resolvedCommands = validCloudCommands.length > 0 ? validCloudCommands : localCommands
+
     return NextResponse.json({
       mode: 'hybrid',
       keyConfigured: true,
       cloudHint,
-      parsed: parseVoiceCommand(text, activePlate),
+      commands: resolvedCommands,
+      parsed: resolvedCommands[0] ?? localParsed,
     })
   } catch {
     return NextResponse.json({
       mode: 'local',
       keyConfigured: true,
       fallbackReason: 'Cloud timeout/network fallback',
-      parsed: parseVoiceCommand(text, activePlate),
+      commands: localCommands,
+      parsed: localParsed,
     })
   }
 }

@@ -3,19 +3,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Bike, Check, CheckCircle2, ChevronLeft, ChevronRight, CircleHelp, Clock3, Copy, ExternalLink, History, MessageCircle, Mic, Package, Phone, Plus, Radio, RotateCcw, Send, Settings, ShoppingBag, Sparkles, Trash2, Volume2, VolumeX, Wrench, X } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import { parseVoiceCommand } from '@/lib/voiceParser'
+import { parseVoiceCommands, type ParsedVoiceResult } from '@/lib/voiceParser'
 import { PARTS_CATALOG, type LiveStockPartEntry } from '@/lib/partsCatalog'
 import { useVoiceIO, VOICE_LANGUAGE_LOCALE, type VoiceLanguage } from '@/hooks/useVoiceIO'
 
 type LineItem = { name: string; detail: string; price: number; category?: 'part' | 'labour'; status?: 'approval' | 'confirm'; stock?: boolean; ordered?: boolean }
-type Job = { plate: string; model: string; customer: string; customerPhone?: string; deadline?: string; initials: string; status: 'Pending Approval' | 'Draft' | 'Approved'; items: LineItem[]; km: string; color: string; visit: string; paid?: boolean; paidAt?: string }
+type Job = { id: string; plate: string; model: string; customer: string; customerPhone?: string; deadline?: string; initials: string; status: 'Pending Approval' | 'Draft' | 'Approved'; items: LineItem[]; km: string; color: string; visit: string; paid?: boolean; paidAt?: string }
 type LogEntry = { time: string; title: string; text: string }
 type MemoryFilter = 'All Records' | 'Active Bays' | 'Paid Bills' | 'Past Service History'
 type ShopSettings = { upiId: string; shopName: string; mechName: string; whatsapp: string; defaultLabourRate: number }
 type StockItem = { partId: string; name: string; qty: number; price: number; compatibleModels: string[]; inStock: boolean; aliases?: string[]; isCustom?: boolean }
 type WhatsappShareModal = { plate: string; customer: string; model: string; bill: number; message: string; phone: string }
 type RemoteNotice = { kind: 'CUSTOMER_APPROVED' | 'CUSTOMER_PAID'; plate: string; bill: number; ts: number }
-type PendingVoiceConfirm = { kind: 'MARK_PAID' | 'APPROVE_ESTIMATE' | 'REMOVE_ITEM'; plate: string; customer: string; model: string; bill: number; targetName?: string; summary: string }
+type PendingVoiceConfirm = { kind: 'MARK_PAID' | 'APPROVE_ESTIMATE' | 'REMOVE_ITEM'; jobId: string; plate: string; customer: string; model: string; bill: number; targetName?: string; summary: string }
 
 const DEFAULT_SHOP_SETTINGS: ShopSettings = {
   upiId: 'balajiworks@upi',
@@ -26,12 +26,12 @@ const DEFAULT_SHOP_SETTINGS: ShopSettings = {
 }
 
 const STORAGE_KEYS = {
-  jobs: 'ustaadvoice:jobs:v1',
-  activity: 'ustaadvoice:activity:v1',
-  selected: 'ustaadvoice:selected:v1',
-  settings: 'ustaadvoice:settings:v1',
-  stock: 'ustaadvoice:stock:v1',
-  notice: 'ustaadvoice:notice:v1',
+  jobs: 'ustaadvoice:jobs:v2',
+  activity: 'ustaadvoice:activity:v2',
+  selected: 'ustaadvoice:selected:v2',
+  settings: 'ustaadvoice:settings:v2',
+  stock: 'ustaadvoice:stock:v2',
+  notice: 'ustaadvoice:notice:v2',
 } as const
 
 // Compatible models per catalog part ID (for Stock & Bike-Compatibility panel)
@@ -87,11 +87,153 @@ const LANGUAGE_LABELS: Record<VoiceLanguage, string> = {
 }
 
 const initialLog: LogEntry[] = [{ time: '4:32 PM', title: 'Added mid-repair part', text: 'Clutch Plate Kit ₹850 · TS 09 4421' }, { time: '4:18 PM', title: 'Estimate sent to customer', text: 'WhatsApp estimate · Ramesh Yadav' }, { time: '3:56 PM', title: 'Price correction', text: 'Labour 350 → 450 · MH 12 3104' }, { time: '3:22 PM', title: 'Garage memory recalled', text: 'Last oil change · TS 09 4421' }, { time: '2:48 PM', title: 'Unclear price flagged', text: '“maybe 50 rupees?” · KA 01 8820' }]
-const serviceHistory: Record<string, { lastOil: string; visits: string[] }> = { 'TS 09 4421': { lastOil: '12 Aug 2024', visits: ['12 Aug 2024 · General service, oil change & chain adjustment', '18 Mar 2024 · Clutch cable inspected'] }, 'KA 01 8820': { lastOil: '04 Jun 2024', visits: ['04 Jun 2024 · Brake service & rattle check', '15 Feb 2024 · Periodic service'] }, 'MH 12 3104': { lastOil: '22 Jul 2024', visits: ['22 Jul 2024 · Air filter replacement', '10 Apr 2024 · Oil change & tune-up'] } }
+const serviceHistory: Record<string, { lastOil: string; visits: string[] }> = {
+  'TS 09 4421': {
+    lastOil: '14 Aug 2026',
+    visits: [
+      '14 Aug 2026 · General service, oil change & chain adjustment',
+      '02 May 2026 · Front brake pad replacement & cable lube',
+      '19 Jan 2026 · Clutch cable inspected & spark plug cleaned',
+    ],
+  },
+  'KA 01 8820': {
+    lastOil: '10 Sep 2026',
+    visits: [
+      '10 Sep 2026 · Periodic oil change & brake shoe service',
+      '22 Apr 2026 · CVT belt check & starter relay clean',
+    ],
+  },
+  'MH 12 3104': {
+    lastOil: '28 Jul 2026',
+    visits: [
+      '28 Jul 2026 · Air filter replacement & throttle clean',
+      '11 Feb 2026 · Oil change, fork seal check & tune-up',
+    ],
+  },
+  'TS 08 6190': {
+    lastOil: '04 Jun 2026',
+    visits: ['04 Jun 2026 · Engine tune-up & carburetor clean'],
+  },
+  'KA 05 2241': {
+    lastOil: '12 Mar 2026',
+    visits: ['12 Mar 2026 · Brake overhaul, chain lube & tappet check'],
+  },
+  'AP 28 9012': {
+    lastOil: '15 May 2026',
+    visits: ['15 May 2026 · Periodic oil change & CVT belt inspection'],
+  },
+}
 const seedJobs: Job[] = [
-  { plate: 'TS 09 4421', model: 'Bajaj Pulsar 150', customer: 'Ramesh Yadav', customerPhone: '9876543210', deadline: 'Today 5:30 PM', initials: 'RY', status: 'Pending Approval', km: '28,450 km', color: 'orange', visit: '12 Aug 2024', items: [{ name: 'Engine oil · 20W-50', detail: '1.2 L · Motul 5100', price: 650, category: 'part', stock: false }, { name: 'Labour · General service', detail: 'Oil change, chain clean & tune', price: 400, category: 'labour' }, { name: 'Clutch Plate Kit', detail: 'Added during repair · 4:18 PM', price: 850, category: 'part', status: 'approval', stock: true }] },
-  { plate: 'KA 01 8820', model: 'Honda Activa 6G', customer: 'Priya Nair', customerPhone: '9845012345', deadline: 'Today 6:00 PM', initials: 'PN', status: 'Draft', km: '12,820 km', color: 'blue', visit: '04 Jun 2024', items: [{ name: 'Brake shoe · rear', detail: 'OEM · 1 set', price: 680, category: 'part', stock: true }, { name: 'Labour · Brake service', detail: 'Clean & adjust rear brake', price: 300, category: 'labour' }, { name: 'Rattle / noise check', detail: 'Voice note: “maybe 50 rupees?”', price: 50, category: 'labour', status: 'confirm' }] },
-  { plate: 'MH 12 3104', model: 'TVS Apache RTR 160', customer: 'Imran Shaikh', customerPhone: '9822098765', deadline: 'Today 4:30 PM', initials: 'IS', status: 'Approved', km: '19,120 km', color: 'green', visit: '22 Jul 2024', items: [{ name: 'Air filter', detail: 'TVS genuine · 1 pc', price: 280, category: 'part', stock: true }, { name: 'Labour · Filter change', detail: 'Inspect & replace', price: 400, category: 'labour' }] },
+  {
+    id: 'bay-ts09-4421',
+    plate: 'TS 09 4421',
+    model: 'Bajaj Pulsar 150',
+    customer: 'Ramesh Yadav',
+    customerPhone: '9848011223',
+    deadline: 'Today 5:30 PM',
+    initials: 'RY',
+    status: 'Pending Approval',
+    km: '28,450 km',
+    color: 'orange',
+    visit: '14 Aug 2026',
+    items: [
+      { name: 'Engine oil · 20W-50', detail: '1.2 L · Motul 5100', price: 650, category: 'part', stock: false },
+      { name: 'Labour · General service', detail: 'Oil change, chain clean & tune', price: 400, category: 'labour' },
+      { name: 'Clutch Plate Kit', detail: 'Added during repair · 4:18 PM', price: 850, category: 'part', status: 'approval', stock: true },
+    ],
+  },
+  {
+    id: 'bay-ka01-8820',
+    plate: 'KA 01 8820',
+    model: 'Honda Activa 6G',
+    customer: 'Priya Nair',
+    customerPhone: '9900122334',
+    deadline: 'Today 6:15 PM',
+    initials: 'PN',
+    status: 'Draft',
+    km: '12,820 km',
+    color: 'blue',
+    visit: '10 Sep 2026',
+    items: [
+      { name: 'Brake shoe · rear', detail: 'OEM · 1 set', price: 680, category: 'part', stock: true },
+      { name: 'Labour · Brake service', detail: 'Clean & adjust rear brake', price: 300, category: 'labour' },
+      { name: 'Rattle / noise check', detail: 'Voice note: “maybe 50 rupees?”', price: 50, category: 'labour', status: 'confirm' },
+    ],
+  },
+  {
+    id: 'bay-mh12-3104',
+    plate: 'MH 12 3104',
+    model: 'TVS Apache RTR 160',
+    customer: 'Imran Shaikh',
+    customerPhone: '9822033445',
+    deadline: 'Today 4:45 PM',
+    initials: 'IS',
+    status: 'Approved',
+    km: '19,120 km',
+    color: 'green',
+    visit: '28 Jul 2026',
+    items: [
+      { name: 'Air filter', detail: 'TVS genuine · 1 pc', price: 280, category: 'part', stock: true },
+      { name: 'Labour · Filter change', detail: 'Inspect & replace', price: 400, category: 'labour' },
+    ],
+  },
+  {
+    id: 'hist-ts08-6190',
+    plate: 'TS 08 6190',
+    model: 'Hero Splendor Plus',
+    customer: 'Suresh Reddy',
+    customerPhone: '9849055661',
+    initials: 'SR',
+    status: 'Approved',
+    paid: true,
+    paidAt: '24 Nov 2026',
+    km: '34,100 km',
+    color: 'orange',
+    visit: '04 Jun 2026',
+    items: [
+      { name: 'Engine Oil', detail: '1 L · 10W-30 Castrol Activ', price: 450, category: 'part' },
+      { name: 'Chain & Sprocket Adjustment', detail: 'Slack tune, clean & lube', price: 320, category: 'part' },
+      { name: 'General Service Labour', detail: 'Periodic service & wash', price: 350, category: 'labour' },
+    ],
+  },
+  {
+    id: 'hist-ka05-2241',
+    plate: 'KA 05 2241',
+    model: 'Royal Enfield Classic 350',
+    customer: 'Karthik Gowda',
+    customerPhone: '9901077882',
+    initials: 'KG',
+    status: 'Approved',
+    paid: true,
+    paidAt: '18 Nov 2026',
+    km: '21,640 km',
+    color: 'blue',
+    visit: '12 Mar 2026',
+    items: [
+      { name: 'Clutch Plate Kit', detail: 'RE OEM wet multi-plate', price: 1350, category: 'part' },
+      { name: 'Front Brake Pad Set', detail: 'Sintered pad pair', price: 550, category: 'part' },
+      { name: 'Engine Oil · 15W-50', detail: '2 L · Semi-synthetic', price: 550, category: 'part' },
+    ],
+  },
+  {
+    id: 'hist-ap28-9012',
+    plate: 'AP 28 9012',
+    model: 'TVS Jupiter 125',
+    customer: 'Lakshmi Devi',
+    customerPhone: '9885044331',
+    initials: 'LD',
+    status: 'Approved',
+    paid: true,
+    paidAt: '09 Nov 2026',
+    km: '14,900 km',
+    color: 'green',
+    visit: '15 May 2026',
+    items: [
+      { name: 'Rear Brake Shoe', detail: 'TVS genuine · 1 set', price: 280, category: 'part' },
+      { name: 'Air Filter', detail: 'TVS genuine element', price: 250, category: 'part' },
+      { name: 'General Service Labour', detail: 'Brake clean & filter replace', price: 300, category: 'labour' },
+    ],
+  },
 ]
 const total = (job: Job) => job.items.reduce((sum, item) => sum + item.price, 0)
 const money = (n: number) => `₹${n.toLocaleString('en-IN')}`
@@ -145,6 +287,21 @@ function buildWhatsAppUrl(phone: string, message: string): string {
   const normalizedPhone = normalizeIndianWhatsApp(phone)
   const base = normalizedPhone ? `https://wa.me/${normalizedPhone}` : 'https://wa.me/'
   return `${base}?text=${encodeURIComponent(message)}`
+}
+
+function inferDefaultRtoPrefix(shopName: string, floorPlates: string[]): string {
+  const lower = shopName.toLowerCase()
+  if (/\b(?:bangalore|bengaluru|karnataka|indiranagar|koramangala|whitefield|jayanagar|btm)\b/.test(lower)) {
+    return 'KA 01'
+  }
+  if (/\b(?:pune|pimpri)\b/.test(lower)) return 'MH 12'
+  if (/\b(?:mumbai|bandra|andheri|thane)\b/.test(lower)) return 'MH 01'
+  if (/\b(?:delhi|new delhi)\b/.test(lower)) return 'DL 01'
+  if (/\b(?:chennai|tamil)\b/.test(lower)) return 'TN 01'
+  if (/\b(?:vijayawada|visakhapatnam|vizag|andhra)\b/.test(lower)) return 'AP 28'
+  const firstMatch = floorPlates[0]?.toUpperCase().match(/^([A-Z]{2}\s*\d{2})\b/)
+  if (firstMatch) return firstMatch[1].replace(/\s+/, ' ')
+  return 'TS 09'
 }
 
 function matchItemByHint(itemName: string, hint: string, category?: 'part' | 'labour'): boolean {
@@ -206,7 +363,12 @@ export default function Page() {
   const [whatsappShare, setWhatsappShare] = useState<WhatsappShareModal | null>(null)
   const [customerViewPlate, setCustomerViewPlate] = useState<string | null>(null)
   const [pendingVoiceConfirm, setPendingVoiceConfirm] = useState<PendingVoiceConfirm | null>(null)
+  const [undoStack, setUndoStack] = useState<Job[][]>([])
+  const [flashRow, setFlashRow] = useState<{ plate: string; itemName: string } | null>(null)
+  const [wisprAutoPending, setWisprAutoPending] = useState(false)
   const toastTimerRef = useRef<number | null>(null)
+  const flashTimerRef = useRef<number | null>(null)
+  const wisprBurstTimerRef = useRef<number | null>(null)
   const bayAccordionRef = useRef<HTMLDivElement | null>(null)
   const tabUuidRef = useRef<string>('')
   const bcRef = useRef<BroadcastChannel | null>(null)
@@ -232,6 +394,41 @@ export default function Page() {
     [jobs, sessionPaidPlates],
   )
   const unpaidJobs = useMemo(() => jobs.filter((j) => !j.paid), [jobs])
+  const paidJobs = useMemo(() => jobs.filter((j) => j.paid), [jobs])
+  const paidCollectedTotal = useMemo(
+    () => paidJobs.reduce((sum, j) => sum + total(j), 0),
+    [paidJobs],
+  )
+  const outOfStock = useMemo(() => {
+    const map = new Map<string, { qty: number; plates: string[] }>()
+    unpaidJobs.forEach((j) =>
+      j.items
+        .filter((i) => i.stock)
+        .forEach((i) => {
+          const current = map.get(i.name) || { qty: 0, plates: [] }
+          current.qty++
+          if (!current.plates.includes(j.plate)) {
+            current.plates.push(j.plate)
+          }
+          map.set(i.name, current)
+        }),
+    )
+    stockInventory
+      .filter((s) => !s.inStock)
+      .forEach((s) => {
+        const existingKey = Array.from(map.keys()).find(
+          (k) => matchItemByHint(k, s.name, 'part') || matchItemByHint(s.name, k, 'part'),
+        )
+        if (!existingKey) {
+          map.set(s.name, { qty: 1, plates: ['Shop Stock Restock'] })
+        }
+      })
+    return map
+  }, [stockInventory, unpaidJobs])
+  const missingPartsCount = useMemo(
+    () => Array.from(outOfStock.values()).reduce((sum, info) => sum + info.qty, 0),
+    [outOfStock],
+  )
   const partsBayIndex = floorJobs.length
   const activeJobIndex = Math.min(selected, Math.max(0, floorJobs.length - 1))
   const job = floorJobs[activeJobIndex]
@@ -242,7 +439,36 @@ export default function Page() {
   const paymentBill = paymentJob ? total(paymentJob) : 0
 
   const updateJobByPlate = useCallback((plate: string, fn: (j: Job) => Job) => {
-    setJobs((prev) => prev.map((j) => (j.plate === plate ? fn(j) : j)))
+    setJobs((prev) => {
+      const openIdx = prev.findIndex((j) => j.plate === plate && !j.paid)
+      if (openIdx >= 0) {
+        return prev.map((j, idx) => (idx === openIdx ? fn(j) : j))
+      }
+      const fallbackIdx = prev.findIndex((j) => j.plate === plate)
+      return fallbackIdx >= 0 ? prev.map((j, idx) => (idx === fallbackIdx ? fn(j) : j)) : prev
+    })
+  }, [])
+
+  const updateJobById = useCallback((id: string, fn: (j: Job) => Job) => {
+    setJobs((prev) => prev.map((j) => (j.id === id ? fn(j) : j)))
+  }, [])
+
+  const pushUndoSnapshot = useCallback((snapshotJobs: Job[]) => {
+    setUndoStack((prev) => [...prev.slice(-9), snapshotJobs])
+  }, [])
+
+  const triggerRowFlash = useCallback((plate: string, itemName: string) => {
+    setFlashRow({ plate, itemName })
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current)
+    }
+    window.setTimeout(() => {
+      const rowEl = document.querySelector('[data-flash="true"]')
+      if (rowEl && typeof rowEl.scrollIntoView === 'function') {
+        rowEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      }
+    }, 90)
+    flashTimerRef.current = window.setTimeout(() => setFlashRow(null), 2500)
   }, [])
 
   const findActiveJob = useCallback(
@@ -296,7 +522,12 @@ export default function Page() {
         if (savedJobs) {
           const parsed = JSON.parse(savedJobs) as unknown
           if (Array.isArray(parsed) && parsed.length > 0) {
-            setJobs(parsed as Job[])
+            setJobs(
+              (parsed as Array<Job & { id?: string }>).map((item, idx) => ({
+                ...item,
+                id: item.id || `job-${idx}-${item.plate.replace(/\s+/g, '')}`,
+              })),
+            )
           }
         }
         const savedActivity = window.localStorage.getItem(STORAGE_KEYS.activity)
@@ -548,18 +779,20 @@ export default function Page() {
   const executePendingVoiceConfirm = useCallback(
     (pending: PendingVoiceConfirm) => {
       setPendingVoiceConfirm(null)
-      const floorIdx = floorJobs.findIndex((j) => j.plate === pending.plate)
-      const targetJob = floorJobs[floorIdx] ?? jobs.find((j) => j.plate === pending.plate)
+      const floorIdx = floorJobs.findIndex((j) => j.id === pending.jobId || j.plate === pending.plate)
+      const targetJob =
+        floorJobs[floorIdx] ?? jobs.find((j) => j.id === pending.jobId || j.plate === pending.plate)
       if (!targetJob) {
         feedback(`Could not find bay ${pending.plate}`)
         return
       }
+      pushUndoSnapshot(jobs)
       if (pending.kind === 'MARK_PAID') {
         const paidTime = new Date().toLocaleTimeString('en-IN', {
           hour: 'numeric',
           minute: '2-digit',
         })
-        updateJobByPlate(targetJob.plate, (j) => ({
+        updateJobById(targetJob.id, (j) => ({
           ...j,
           status: 'Approved',
           paid: true,
@@ -573,7 +806,7 @@ export default function Page() {
         feedback(`${targetJob.plate} paid (${money(pending.bill)}) — saved in Garage Memory`)
         speakRef.current(`${targetJob.customer} payment received, ${pending.bill} rupees`)
       } else if (pending.kind === 'APPROVE_ESTIMATE') {
-        updateJobByPlate(targetJob.plate, (j) => ({
+        updateJobById(targetJob.id, (j) => ({
           ...j,
           status: 'Approved',
           items: j.items.map((item) =>
@@ -592,20 +825,832 @@ export default function Page() {
         )
         if (itemIdx >= 0) {
           const removed = targetJob.items[itemIdx]
-          updateJobByPlate(targetJob.plate, (j) => ({
+          updateJobById(targetJob.id, (j) => ({
             ...j,
             items: j.items.filter((_, i) => i !== itemIdx),
           }))
           if (floorIdx >= 0) setSelected(floorIdx)
           addActivity('Estimate item removed', withPlateOnce(removed.name, targetJob.plate))
-          feedback(`Removed ${removed.name} from ${targetJob.plate}`)
+          feedback(`Removed ${removed.name} from Bay ${String(Math.max(1, floorIdx + 1)).padStart(2, '0')} (${targetJob.plate})`)
           speakRef.current(`${removed.name} job card se hata diya`)
         } else {
           feedback(`"${pending.targetName}" not found on ${targetJob.plate}`)
         }
       }
     },
-    [addActivity, feedback, floorJobs, jobs, updateJobByPlate],
+    [addActivity, feedback, floorJobs, jobs, pushUndoSnapshot, updateJobById],
+  )
+
+  const applyParsedCommands = useCallback(
+    (commands: ParsedVoiceResult[]) => {
+      if (commands.length === 0) return
+
+      const needsUndo = commands.some((c) =>
+        [
+          'SET_CUSTOMER_PHONE',
+          'SET_CUSTOMER_NAME',
+          'SET_DEADLINE',
+          'CREATE_JOB_CARD',
+          'UPDATE_PRICE',
+          'ADD_ITEM',
+          'ORDER_PARTS',
+        ].includes(c.intent) ||
+        (c.intent === 'UNCERTAIN_INPUT' && c.shouldFlagOnCard && Boolean(job)),
+      )
+      if (needsUndo) {
+        pushUndoSnapshot(jobs)
+      }
+
+      let carriedTargetJob: { job: Job; activeIdx: number } | null = null
+      const addedBillByPlate = new Map<string, number>()
+      const createdJobByPlate = new Map<string, Job>()
+      const feedbackParts: string[] = []
+      let lastSpokenReply = ''
+
+      const resolveTarget = (
+        plateQuery?: string,
+        customerQuery?: string,
+        modelQuery?: string,
+      ): { job: Job; activeIdx: number } | null => {
+        if (plateQuery) {
+          const clean = plateQuery.replace(/\s+/g, '').toLowerCase()
+          const created = Array.from(createdJobByPlate.values()).find((j) =>
+            j.plate.replace(/\s+/g, '').toLowerCase().includes(clean),
+          )
+          if (created) return { job: created, activeIdx: 0 }
+          const idx = floorJobs.findIndex((j) =>
+            j.plate.replace(/\s+/g, '').toLowerCase().includes(clean),
+          )
+          if (idx >= 0) return { job: floorJobs[idx], activeIdx: idx }
+        }
+        if (customerQuery) {
+          const cq = customerQuery.toLowerCase()
+          const idx = floorJobs.findIndex((j) => j.customer.toLowerCase().includes(cq))
+          if (idx >= 0) return { job: floorJobs[idx], activeIdx: idx }
+        }
+        if (modelQuery) {
+          const mq = modelQuery.toLowerCase()
+          const brand = mq.split(/\s+/).pop() ?? mq
+          const idx = floorJobs.findIndex(
+            (j) => j.model.toLowerCase().includes(mq) || j.model.toLowerCase().includes(brand),
+          )
+          if (idx >= 0) return { job: floorJobs[idx], activeIdx: idx }
+        }
+        if (carriedTargetJob) return carriedTargetJob
+        return findActiveJob(plateQuery)
+      }
+
+      for (const parsed of commands) {
+        switch (parsed.intent) {
+          case 'UNDO_LAST': {
+            if (undoStack.length === 0) {
+              feedbackParts.push('Nothing to undo yet')
+              lastSpokenReply = 'Abhi undo karne ke liye kuch nahi hai'
+            } else {
+              const prevJobs = undoStack[undoStack.length - 1]
+              setJobs(prevJobs)
+              setUndoStack((prev) => prev.slice(0, -1))
+              setPendingVoiceConfirm(null)
+              addActivity('Voice undo', 'Restored previous job state')
+              feedbackParts.push('Last change undone')
+              lastSpokenReply = 'Last change undone'
+            }
+            break
+          }
+
+          case 'VOICE_UI_ACTION': {
+            if (parsed.uiAction === 'NEXT_BAY') {
+              if (floorJobs.length === 0) {
+                feedbackParts.push('No open bays on Workshop Floor')
+              } else {
+                const nextIdx = (activeJobIndex + 1) % floorJobs.length
+                setView('floor')
+                setSelected(nextIdx)
+                const nextJob = floorJobs[nextIdx]
+                feedbackParts.push(`Bay ${String(nextIdx + 1).padStart(2, '0')} · ${nextJob.plate}`)
+                lastSpokenReply = `Bay ${nextIdx + 1}, ${nextJob.model}`
+              }
+            } else if (parsed.uiAction === 'PREV_BAY') {
+              if (floorJobs.length === 0) {
+                feedbackParts.push('No open bays on Workshop Floor')
+              } else {
+                const prevIdx = (activeJobIndex - 1 + floorJobs.length) % floorJobs.length
+                setView('floor')
+                setSelected(prevIdx)
+                const prevJob = floorJobs[prevIdx]
+                feedbackParts.push(`Bay ${String(prevIdx + 1).padStart(2, '0')} · ${prevJob.plate}`)
+                lastSpokenReply = `Bay ${prevIdx + 1}, ${prevJob.model}`
+              }
+            } else if (parsed.uiAction === 'OPEN_PAY') {
+              const active = carriedTargetJob?.job ?? job
+              if (!active) {
+                feedbackParts.push('Select a bike bay first')
+              } else {
+                setView('floor')
+                setPaymentPlate(active.plate)
+                feedbackParts.push(`Opened UPI QR for ${active.plate}`)
+                lastSpokenReply = `QR scanner khol diya ${active.plate} ke liye`
+              }
+            } else {
+              if (paymentPlate || whatsappShare) {
+                setPaymentPlate(null)
+                setWhatsappShare(null)
+                feedbackParts.push('Closed modal')
+              } else {
+                setView('floor')
+                setMemory(false)
+                feedbackParts.push('Returned to Workshop Floor')
+              }
+              lastSpokenReply = 'Theek hai'
+            }
+            break
+          }
+
+          case 'READ_SUMMARY': {
+            if (parsed.scope === 'ACTIVE_BILL') {
+              const target = resolveTarget(
+                parsed.targetPlate,
+                parsed.targetCustomer,
+                parsed.targetModel,
+              )
+              const active = target?.job ?? job
+              if (!active) {
+                feedbackParts.push('No active bike bay selected')
+              } else {
+                const bill = total(active) + (addedBillByPlate.get(active.plate) ?? 0)
+                const idx = target?.activeIdx ?? activeJobIndex
+                const summaryText = `Bay ${String(idx + 1).padStart(2, '0')}: ${active.customer} (${active.model} · ${active.plate}) — ${active.items.length} items, total ${bill} rupees`
+                feedbackParts.push(summaryText)
+                lastSpokenReply = summaryText
+              }
+            } else {
+              const pendingApprovals = unpaidJobs.reduce(
+                (count, j) =>
+                  count +
+                  j.items.filter((i) => i.status === 'approval' || i.status === 'confirm').length +
+                  (j.status === 'Pending Approval' ? 1 : 0),
+                0,
+              )
+              const summaryText = `${unpaidJobs.length} open bays, ${pendingApprovals} pending approvals, ${missingPartsCount} parts to order, ${paidJobs.length} paid bills totalling ${paidCollectedTotal} rupees collected`
+              feedbackParts.push(summaryText)
+              lastSpokenReply = summaryText
+            }
+            break
+          }
+
+          case 'NAVIGATE_TAB': {
+            setView(parsed.tab)
+            if (parsed.tab === 'memory') setMemory(false)
+            feedbackParts.push(parsed.spokenReply)
+            lastSpokenReply = parsed.spokenReply
+            break
+          }
+
+          case 'SELECT_BAY': {
+            const focusFloorBay = (idx: number) => {
+              setSelected(idx)
+              setView('floor')
+              setMemory(parsed.showHistory)
+              carriedTargetJob = { job: floorJobs[idx], activeIdx: idx }
+              if (parsed.showHistory) {
+                const targetPlate = floorJobs[idx].plate
+                const hist = serviceHistory[targetPlate]
+                const histReply = hist
+                  ? `${targetPlate}: last oil ${hist.lastOil}. ${hist.visits[0] ?? ''}`
+                  : parsed.spokenReply
+                feedbackParts.push(histReply)
+                lastSpokenReply = histReply
+                return true
+              }
+              return false
+            }
+
+            if (parsed.selectLast) {
+              if (floorJobs.length === 0) {
+                feedbackParts.push('No open bays on Workshop Floor')
+                break
+              }
+              if (focusFloorBay(floorJobs.length - 1)) break
+            } else if (parsed.plate || parsed.targetPlate) {
+              const clean = (parsed.plate ?? parsed.targetPlate ?? '').replace(/\s+/g, '').toLowerCase()
+              const idx = floorJobs.findIndex((j) =>
+                j.plate.replace(/\s+/g, '').toLowerCase().includes(clean),
+              )
+              if (idx >= 0) {
+                if (focusFloorBay(idx)) break
+              } else {
+                const archived = jobs.find((j) =>
+                  j.plate.replace(/\s+/g, '').toLowerCase().includes(clean),
+                )
+                if (archived) {
+                  setOpenRecord(archived.id)
+                  setView('memory')
+                } else {
+                  feedbackParts.push(`No bay or record found for ${parsed.plate ?? parsed.targetPlate}`)
+                  break
+                }
+              }
+            } else if (parsed.modelQuery || parsed.targetModel) {
+              const q = (parsed.modelQuery ?? parsed.targetModel ?? '').toLowerCase()
+              const shortBrand = q.split(/\s+/).pop() ?? q
+              const idx = floorJobs.findIndex(
+                (j) => j.model.toLowerCase().includes(q) || j.model.toLowerCase().includes(shortBrand),
+              )
+              if (idx >= 0) {
+                if (focusFloorBay(idx)) break
+              } else {
+                const archived = jobs.find(
+                  (j) => j.model.toLowerCase().includes(q) || j.model.toLowerCase().includes(shortBrand),
+                )
+                if (archived) {
+                  setOpenRecord(archived.id)
+                  setView('memory')
+                } else {
+                  feedbackParts.push(`No bike matching ${parsed.modelQuery ?? parsed.targetModel}`)
+                  break
+                }
+              }
+            } else if (parsed.customerQuery || parsed.targetCustomer) {
+              const q = (parsed.customerQuery ?? parsed.targetCustomer ?? '').toLowerCase()
+              const idx = floorJobs.findIndex((j) => j.customer.toLowerCase().includes(q))
+              if (idx >= 0) {
+                if (focusFloorBay(idx)) break
+              } else {
+                const archived = jobs.find((j) => j.customer.toLowerCase().includes(q))
+                if (archived) {
+                  setOpenRecord(archived.id)
+                  setView('memory')
+                } else {
+                  feedbackParts.push(`No customer matching ${parsed.customerQuery ?? parsed.targetCustomer}`)
+                  break
+                }
+              }
+            } else if (parsed.ordinal !== undefined || parsed.bayIndex !== undefined) {
+              const zeroIdx = parsed.bayIndex ?? (parsed.ordinal ? parsed.ordinal - 1 : 0)
+              if (zeroIdx >= 0 && zeroIdx < floorJobs.length) {
+                if (focusFloorBay(zeroIdx)) break
+              } else {
+                feedbackParts.push(`Bay ${zeroIdx + 1} nahi mili — ${floorJobs.length} open bays hain`)
+                break
+              }
+            }
+            feedbackParts.push(parsed.spokenReply)
+            lastSpokenReply = parsed.spokenReply
+            break
+          }
+
+          case 'SET_CUSTOMER_PHONE': {
+            const target = resolveTarget(
+              parsed.targetPlate ?? parsed.plate,
+              parsed.targetCustomer,
+              parsed.targetModel,
+            )
+            if (!target) {
+              feedbackParts.push('Create or select an active bike card first')
+              break
+            }
+            carriedTargetJob = target
+            updateJobById(target.job.id, (j) => ({
+              ...j,
+              customerPhone: parsed.phone,
+            }))
+            setView('floor')
+            setSelected(target.activeIdx)
+            addActivity('Customer phone saved', `${parsed.phone} · ${target.job.plate}`)
+            feedbackParts.push(`Phone ${parsed.phone} → Bay ${String(target.activeIdx + 1).padStart(2, '0')} (${target.job.plate})`)
+            lastSpokenReply = parsed.spokenReply
+            break
+          }
+
+          case 'SET_CUSTOMER_NAME': {
+            const target = resolveTarget(
+              parsed.targetPlate ?? parsed.plate,
+              parsed.targetCustomer,
+              parsed.targetModel,
+            )
+            if (!target) {
+              feedbackParts.push('Create or select an active bike card first')
+              break
+            }
+            carriedTargetJob = target
+            updateJobById(target.job.id, (j) => ({
+              ...j,
+              customer: parsed.customerName,
+              initials: computeInitials(parsed.customerName),
+            }))
+            setView('floor')
+            setSelected(target.activeIdx)
+            addActivity('Customer name updated', `${parsed.customerName} · ${target.job.plate}`)
+            feedbackParts.push(`Customer: ${parsed.customerName} → Bay ${String(target.activeIdx + 1).padStart(2, '0')} (${target.job.plate})`)
+            lastSpokenReply = parsed.spokenReply
+            break
+          }
+
+          case 'SET_DEADLINE': {
+            const target = resolveTarget(
+              parsed.targetPlate ?? parsed.plate,
+              parsed.targetCustomer,
+              parsed.targetModel,
+            )
+            if (!target) {
+              feedbackParts.push('Create or select an active bike card first')
+              break
+            }
+            carriedTargetJob = target
+            updateJobById(target.job.id, (j) => ({
+              ...j,
+              deadline: parsed.deadline,
+            }))
+            setView('floor')
+            setSelected(target.activeIdx)
+            addActivity('Delivery deadline set', `${parsed.deadline} · ${target.job.plate}`)
+            feedbackParts.push(`Deadline: ${parsed.deadline} → Bay ${String(target.activeIdx + 1).padStart(2, '0')} (${target.job.plate})`)
+            lastSpokenReply = parsed.spokenReply
+            break
+          }
+
+          case 'CREATE_JOB_CARD': {
+            const normalizedTarget = parsed.plate.replace(/\s+/g, '').toLowerCase()
+            const existingFloorIdx = floorJobs.findIndex(
+              (j) => j.plate.replace(/\s+/g, '').toLowerCase() === normalizedTarget,
+            )
+            if (existingFloorIdx >= 0) {
+              const existingJob = floorJobs[existingFloorIdx]
+              carriedTargetJob = { job: existingJob, activeIdx: existingFloorIdx }
+              const incomingItems: LineItem[] = parsed.items.map((item) => ({
+                name: item.name,
+                detail: item.detail,
+                price: item.price,
+                category: item.category,
+                status: item.needsApproval ? 'approval' : undefined,
+                stock:
+                  item.category === 'part'
+                    ? item.stock || isPartOutInStock(item.name) || undefined
+                    : undefined,
+              }))
+              let delta = 0
+              updateJobById(existingJob.id, (j) => {
+                const nextItems = [...j.items]
+                for (const inc of incomingItems) {
+                  const matchIdx = nextItems.findIndex((cur) =>
+                    matchItemByHint(cur.name, inc.name, cur.category),
+                  )
+                  if (matchIdx >= 0) {
+                    delta += inc.price - nextItems[matchIdx].price
+                    nextItems[matchIdx] = {
+                      ...nextItems[matchIdx],
+                      price: inc.price,
+                      status: inc.status ?? nextItems[matchIdx].status,
+                      stock: inc.stock ?? nextItems[matchIdx].stock,
+                    }
+                  } else {
+                    delta += inc.price
+                    nextItems.push(inc)
+                  }
+                }
+                return {
+                  ...j,
+                  status:
+                    j.status === 'Draft' && incomingItems.some((i) => i.status === 'approval')
+                      ? 'Pending Approval'
+                      : j.status,
+                  items: nextItems,
+                }
+              })
+              addedBillByPlate.set(
+                existingJob.plate,
+                (addedBillByPlate.get(existingJob.plate) ?? 0) + delta,
+              )
+              setSelected(existingFloorIdx)
+              setView('floor')
+              if (incomingItems[0]) triggerRowFlash(existingJob.plate, incomingItems[0].name)
+              const reply = `Updated ${incomingItems.map((i) => `${i.name} ₹${i.price}`).join(', ')} → Bay ${String(existingFloorIdx + 1).padStart(2, '0')} (${existingJob.plate})`
+              addActivity('Updated open bay', withPlateOnce(reply, existingJob.plate))
+              feedbackParts.push(reply)
+              lastSpokenReply = reply
+              break
+            }
+            const newItems: LineItem[] = parsed.items.map((item) => ({
+              name: item.name,
+              detail: item.detail,
+              price: item.price,
+              category: item.category,
+              status: item.needsApproval ? 'approval' : undefined,
+              stock:
+                item.category === 'part'
+                  ? item.stock || isPartOutInStock(item.name) || undefined
+                  : undefined,
+            }))
+            const newJob: Job = {
+              id: `job-${normalizedTarget}-${Date.now()}`,
+              plate: parsed.plate,
+              model: parsed.vehicleModel,
+              customer: 'Walk-in Customer',
+              initials: 'WC',
+              status: newItems.some((i) => i.status === 'approval') ? 'Pending Approval' : 'Draft',
+              km: 'Just arrived',
+              color: parsed.color,
+              visit: 'Today',
+              items: newItems,
+            }
+            createdJobByPlate.set(newJob.plate, newJob)
+            carriedTargetJob = { job: newJob, activeIdx: 0 }
+            setJobs((prev) => [newJob, ...prev])
+            setSelected(0)
+            setView('floor')
+            if (newItems[0]) triggerRowFlash(newJob.plate, newItems[0].name)
+            addActivity('New job card created', withPlateOnce(parsed.summary, parsed.plate))
+            feedbackParts.push(`Created Bay 01 (${newJob.plate} · ${newJob.model})`)
+            lastSpokenReply = parsed.spokenReply
+            break
+          }
+
+          case 'RECALL_HISTORY': {
+            const target = resolveTarget(
+              parsed.targetPlate ?? parsed.plateQuery,
+              parsed.targetCustomer,
+              parsed.targetModel,
+            )
+            if (target) {
+              setSelected(target.activeIdx)
+              setView('floor')
+              setMemory(true)
+              carriedTargetJob = target
+              addActivity('Garage memory recalled', withPlateOnce(parsed.summary, target.job.plate))
+              feedbackParts.push(parsed.spokenReply)
+              lastSpokenReply = parsed.spokenReply
+              break
+            }
+            const clean = (parsed.plateQuery ?? parsed.targetPlate ?? '').replace(/\s+/g, '').toLowerCase()
+            const archivedJob = clean
+              ? jobs.find((j) => j.plate.replace(/\s+/g, '').toLowerCase().includes(clean))
+              : undefined
+            if (archivedJob) {
+              setOpenRecord(archivedJob.id)
+              setView('memory')
+              addActivity('Garage memory recalled', withPlateOnce(parsed.summary, archivedJob.plate))
+            } else {
+              setView('memory')
+              addActivity('Garage memory recalled', parsed.summary)
+            }
+            feedbackParts.push(parsed.spokenReply)
+            lastSpokenReply = parsed.spokenReply
+            break
+          }
+
+          case 'UPDATE_PRICE': {
+            const target = resolveTarget(
+              parsed.targetPlate ?? parsed.plate,
+              parsed.targetCustomer,
+              parsed.targetModel,
+            )
+            if (!target || target.job.items.length === 0) {
+              feedbackParts.push('No active job card to update')
+              break
+            }
+            carriedTargetJob = target
+            const targetJob = target.job
+
+            let itemIdx = -1
+            if (parsed.oldPrice !== undefined) {
+              itemIdx = targetJob.items.findIndex(
+                (i) =>
+                  i.price === parsed.oldPrice &&
+                  (!parsed.targetHint || matchItemByHint(i.name, parsed.targetHint, i.category)),
+              )
+              if (itemIdx < 0) {
+                itemIdx = targetJob.items.findIndex((i) => i.price === parsed.oldPrice)
+              }
+            }
+            if (itemIdx < 0 && parsed.targetHint) {
+              itemIdx = targetJob.items.findIndex((i) =>
+                matchItemByHint(i.name, parsed.targetHint!, i.category),
+              )
+            }
+            if (itemIdx < 0) {
+              itemIdx = targetJob.items.findIndex(
+                (i) => i.category === 'labour' || matchItemByHint(i.name, 'labour', i.category),
+              )
+            }
+            if (itemIdx < 0) itemIdx = 0
+
+            const targetItem = targetJob.items[itemIdx]
+            const delta = parsed.newPrice - targetItem.price
+            addedBillByPlate.set(
+              targetJob.plate,
+              (addedBillByPlate.get(targetJob.plate) ?? 0) + delta,
+            )
+            updateJobById(targetJob.id, (j) => ({
+              ...j,
+              items: j.items.map((item, i) =>
+                i === itemIdx
+                  ? {
+                      ...item,
+                      price: parsed.newPrice,
+                      status: item.status === 'confirm' ? undefined : item.status,
+                    }
+                  : item,
+              ),
+            }))
+            setView('floor')
+            setSelected(target.activeIdx)
+            triggerRowFlash(targetJob.plate, targetItem.name)
+            addActivity(
+              'Price correction',
+              withPlateOnce(`${targetItem.name} → ${money(parsed.newPrice)}`, targetJob.plate),
+            )
+            feedbackParts.push(
+              `Updated ${targetItem.name} → ${money(parsed.newPrice)} · Bay ${String(target.activeIdx + 1).padStart(2, '0')} (${targetJob.plate})`,
+            )
+            lastSpokenReply = parsed.spokenReply
+            break
+          }
+
+          case 'REMOVE_ITEM': {
+            const target = resolveTarget(
+              parsed.targetPlate ?? parsed.plate,
+              parsed.targetCustomer ?? parsed.customerQuery,
+              parsed.targetModel ?? parsed.modelQuery,
+            )
+            if (!target) {
+              feedbackParts.push('No active job card selected')
+              break
+            }
+            carriedTargetJob = target
+            const targetJob = target.job
+            const itemIdx = targetJob.items.findIndex((i) =>
+              matchItemByHint(i.name, parsed.targetName, i.category),
+            )
+            if (itemIdx >= 0) {
+              const removed = targetJob.items[itemIdx]
+              const targetBill = total(targetJob) + (addedBillByPlate.get(targetJob.plate) ?? 0)
+              setSelected(target.activeIdx)
+              setView('floor')
+              setPendingVoiceConfirm({
+                kind: 'REMOVE_ITEM',
+                jobId: targetJob.id,
+                plate: targetJob.plate,
+                customer: targetJob.customer,
+                model: targetJob.model,
+                bill: targetBill,
+                targetName: removed.name,
+                summary: `Remove ${removed.name} (${money(removed.price)}) from ${targetJob.customer} · ${targetJob.plate}`,
+              })
+              const confirmMsg = `Remove ${removed.name} (${removed.price} rupees) from ${targetJob.customer} (${targetJob.plate})? Say Yes or tap Confirm.`
+              feedbackParts.push(confirmMsg)
+              lastSpokenReply = confirmMsg
+            } else {
+              feedbackParts.push(`"${parsed.targetName}" not found on ${targetJob.plate}`)
+            }
+            break
+          }
+
+          case 'ADD_ITEM': {
+            const target = resolveTarget(
+              parsed.targetPlate ?? parsed.plate,
+              parsed.targetCustomer,
+              parsed.targetModel,
+            )
+            if (!target) {
+              feedbackParts.push('Create or select an active bike card first')
+              break
+            }
+            carriedTargetJob = target
+            const targetJob = target.job
+            let updatedExistingLabour = false
+            let flashedName = parsed.items[0]?.name ?? ''
+            let delta = 0
+            updateJobById(targetJob.id, (j) => {
+              const nextItems = [...j.items]
+              for (const item of parsed.items) {
+                if (item.category === 'labour' || item.name === 'General Service Labour') {
+                  const labourIdx = nextItems.findIndex(
+                    (existing) =>
+                      existing.category === 'labour' ||
+                      matchItemByHint(existing.name, 'labour', existing.category),
+                  )
+                  if (labourIdx >= 0) {
+                    updatedExistingLabour = true
+                    flashedName = nextItems[labourIdx].name
+                    delta += item.price - nextItems[labourIdx].price
+                    nextItems[labourIdx] = {
+                      ...nextItems[labourIdx],
+                      price: item.price,
+                      status: nextItems[labourIdx].status === 'confirm' ? undefined : nextItems[labourIdx].status,
+                    }
+                    continue
+                  }
+                }
+                delta += item.price
+                nextItems.push({
+                  name: item.name,
+                  detail: item.detail,
+                  price: item.price,
+                  category: item.category,
+                  status: item.needsApproval ? 'approval' : undefined,
+                  stock:
+                    item.category === 'part'
+                      ? item.stock || isPartOutInStock(item.name) || undefined
+                      : undefined,
+                })
+              }
+              return {
+                ...j,
+                status:
+                  j.status === 'Draft' && parsed.items.some((i) => i.needsApproval)
+                    ? 'Pending Approval'
+                    : j.status,
+                items: nextItems,
+              }
+            })
+            addedBillByPlate.set(
+              targetJob.plate,
+              (addedBillByPlate.get(targetJob.plate) ?? 0) + delta,
+            )
+            setView('floor')
+            setSelected(target.activeIdx)
+            if (flashedName) triggerRowFlash(targetJob.plate, flashedName)
+            addActivity(
+              updatedExistingLabour ? 'Labour updated' : 'Part / service added',
+              withPlateOnce(parsed.summary, targetJob.plate),
+            )
+            feedbackParts.push(
+              `Added ${parsed.summary} → Bay ${String(target.activeIdx + 1).padStart(2, '0')} (${targetJob.plate})`,
+            )
+            lastSpokenReply = parsed.spokenReply
+            break
+          }
+
+          case 'ORDER_PARTS': {
+            const target = resolveTarget(
+              parsed.targetPlate ?? parsed.plate,
+              parsed.targetCustomer,
+              parsed.targetModel,
+            )
+            if (!target) {
+              feedbackParts.push('No active bike card for parts order')
+              break
+            }
+            carriedTargetJob = target
+            const targetJob = target.job
+            let delta = 0
+            updateJobById(targetJob.id, (j) => {
+              const updated = [...j.items]
+              for (const part of parsed.parts) {
+                const existingIdx = updated.findIndex((i) =>
+                  matchItemByHint(i.name, part.name, i.category),
+                )
+                if (existingIdx >= 0) {
+                  updated[existingIdx] = {
+                    ...updated[existingIdx],
+                    stock: true,
+                    ordered: false,
+                  }
+                } else {
+                  delta += part.price
+                  updated.push({
+                    name: part.name,
+                    detail: part.detail,
+                    price: part.price,
+                    category: part.category,
+                    stock: true,
+                    status: part.needsApproval ? 'approval' : undefined,
+                  })
+                }
+              }
+              return { ...j, items: updated }
+            })
+            addedBillByPlate.set(
+              targetJob.plate,
+              (addedBillByPlate.get(targetJob.plate) ?? 0) + delta,
+            )
+            setSelected(target.activeIdx)
+            if (parsed.parts[0]) triggerRowFlash(targetJob.plate, parsed.parts[0].name)
+            addActivity('Parts added to runner', withPlateOnce(parsed.summary, targetJob.plate))
+            feedbackParts.push(
+              `Parts Runner: ${parsed.summary} · Bay ${String(target.activeIdx + 1).padStart(2, '0')} (${targetJob.plate})`,
+            )
+            lastSpokenReply = parsed.spokenReply
+            break
+          }
+
+          case 'WORKFLOW_ACTION': {
+            const target = resolveTarget(
+              parsed.targetPlate ?? parsed.plate,
+              parsed.targetCustomer ?? parsed.customerQuery,
+              parsed.targetModel ?? parsed.modelQuery,
+            )
+            if (!target) {
+              feedbackParts.push('No open bay found for workflow action')
+              break
+            }
+            carriedTargetJob = target
+            const targetJob = target.job
+            const targetBill = total(targetJob) + (addedBillByPlate.get(targetJob.plate) ?? 0)
+            if (parsed.action === 'SEND_ESTIMATE') {
+              updateJobById(targetJob.id, (j) => ({
+                ...j,
+                status: j.status === 'Draft' ? 'Pending Approval' : j.status,
+              }))
+              setSelected(target.activeIdx)
+              addActivity('Estimate sent', `WhatsApp estimate · ${targetJob.customer} · ${targetJob.plate}`)
+              openWhatsAppShareModal(targetJob, false)
+              feedbackParts.push(parsed.spokenReply)
+              lastSpokenReply = parsed.spokenReply
+            } else if (parsed.action === 'APPROVE_ESTIMATE') {
+              setSelected(target.activeIdx)
+              setView('floor')
+              setPendingVoiceConfirm({
+                kind: 'APPROVE_ESTIMATE',
+                jobId: targetJob.id,
+                plate: targetJob.plate,
+                customer: targetJob.customer,
+                model: targetJob.model,
+                bill: targetBill,
+                summary: `Approve estimate ${money(targetBill)} for ${targetJob.customer} (${targetJob.model} · ${targetJob.plate})`,
+              })
+              const confirmMsg = `Approve estimate ${targetBill} rupees for ${targetJob.customer} (${targetJob.model} · ${targetJob.plate})? Say Yes or tap Confirm.`
+              feedbackParts.push(confirmMsg)
+              lastSpokenReply = confirmMsg
+            } else {
+              setSelected(target.activeIdx)
+              setView('floor')
+              setPendingVoiceConfirm({
+                kind: 'MARK_PAID',
+                jobId: targetJob.id,
+                plate: targetJob.plate,
+                customer: targetJob.customer,
+                model: targetJob.model,
+                bill: targetBill,
+                summary: `Mark ${targetJob.customer} (${targetJob.model} · ${targetJob.plate}) · ${money(targetBill)} as PAID`,
+              })
+              const confirmMsg = `Mark ${targetJob.customer} (${targetJob.model} · ${targetJob.plate}) ${targetBill} rupees as PAID? Say Haan or Yes, or tap Confirm.`
+              feedbackParts.push(confirmMsg)
+              lastSpokenReply = confirmMsg
+            }
+            break
+          }
+
+          case 'UNCERTAIN_INPUT': {
+            if (parsed.shouldFlagOnCard && job) {
+              updateJobById(job.id, (j) => ({
+                ...j,
+                items: [
+                  ...j.items,
+                  {
+                    name: parsed.suggestedName,
+                    detail: parsed.clarificationPrompt,
+                    price: parsed.suggestedPrice,
+                    status: 'confirm',
+                  },
+                ],
+              }))
+              setView('floor')
+              setSelected(activeJobIndex)
+              triggerRowFlash(job.plate, parsed.suggestedName)
+              addActivity('Uncertain input flagged', withPlateOnce(parsed.summary, job.plate))
+              feedbackParts.push(
+                `Flagged on Bay ${String(activeJobIndex + 1).padStart(2, '0')} (${job.plate}): ${parsed.suggestedName}`,
+              )
+              lastSpokenReply = parsed.spokenReply
+            } else {
+              addActivity('Voice note (not added)', `“${parsed.rawText}”`)
+              feedbackParts.push('Heard note — say a bike, part, or price to add to a bay')
+              lastSpokenReply = parsed.spokenReply
+            }
+            break
+          }
+        }
+      }
+
+      if (feedbackParts.length > 0) {
+        feedback(feedbackParts.join(' · '))
+      }
+      if (lastSpokenReply) {
+        speakRef.current(lastSpokenReply)
+      }
+    },
+    [
+      activeJobIndex,
+      addActivity,
+      feedback,
+      findActiveJob,
+      floorJobs,
+      isPartOutInStock,
+      job,
+      jobs,
+      missingPartsCount,
+      openWhatsAppShareModal,
+      paidCollectedTotal,
+      paidJobs.length,
+      paymentPlate,
+      pushUndoSnapshot,
+      triggerRowFlash,
+      undoStack,
+      unpaidJobs,
+      updateJobById,
+      whatsappShare,
+    ],
   )
 
   const runCommand = useCallback(
@@ -613,6 +1658,11 @@ export default function Page() {
       const trimmed = command.trim()
       if (!trimmed) return
       setDictation('')
+      setWisprAutoPending(false)
+      if (wisprBurstTimerRef.current !== null) {
+        window.clearTimeout(wisprBurstTimerRef.current)
+        wisprBurstTimerRef.current = null
+      }
 
       if (pendingVoiceConfirm) {
         if (
@@ -635,606 +1685,76 @@ export default function Page() {
         }
       }
 
-      const resolveWorkflowTarget = (
-        plateQuery?: string,
-        customerQuery?: string,
-        modelQuery?: string,
-      ): { job: Job; activeIdx: number } | null => {
-        if (plateQuery) {
-          const clean = plateQuery.replace(/\s+/g, '').toLowerCase()
-          const idx = floorJobs.findIndex((j) =>
-            j.plate.replace(/\s+/g, '').toLowerCase().includes(clean),
-          )
-          if (idx >= 0) return { job: floorJobs[idx], activeIdx: idx }
-        }
-        if (customerQuery) {
-          const cq = customerQuery.toLowerCase()
-          const idx = floorJobs.findIndex((j) => j.customer.toLowerCase().includes(cq))
-          if (idx >= 0) return { job: floorJobs[idx], activeIdx: idx }
-        }
-        if (modelQuery) {
-          const mq = modelQuery.toLowerCase()
-          const brand = mq.split(/\s+/).pop() ?? mq
-          const idx = floorJobs.findIndex(
-            (j) => j.model.toLowerCase().includes(mq) || j.model.toLowerCase().includes(brand),
-          )
-          if (idx >= 0) return { job: floorJobs[idx], activeIdx: idx }
-        }
-        return findActiveJob(plateQuery)
-      }
-
-      const parsed = parseVoiceCommand(trimmed, job?.plate, {
+      const defaultRtoPrefix = inferDefaultRtoPrefix(
+        shopSettings.shopName,
+        floorJobs.map((j) => j.plate),
+      )
+      const parserOptions = {
         defaultLabourRate: shopSettings.defaultLabourRate,
+        defaultRtoPrefix,
         liveStock: liveStockEntries,
+        activePlates: floorJobs.map((j) => j.plate),
         activeItemNames: job?.items.map((i) => i.name) ?? [],
         activeCustomerNames: jobs.map((j) => j.customer),
-      })
+      }
 
-      // Non-blocking hybrid cloud sync check if configured
+      const localCommands = parseVoiceCommands(trimmed, job?.plate, parserOptions)
+      const isSingleUncertain =
+        localCommands.length === 1 && localCommands[0].intent === 'UNCERTAIN_INPUT'
+
+      // Instant local execution first; only call Hybrid Cloud Rescue on low-confidence misses when configured
+      if (!isSingleUncertain) {
+        applyParsedCommands(localCommands)
+        return
+      }
+
+      applyParsedCommands(localCommands)
+
       if (engineStatus.configured) {
         void fetch('/api/parse', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: trimmed, activePlate: job?.plate }),
-        }).catch(() => { })
-      }
-
-      switch (parsed.intent) {
-        case 'NAVIGATE_TAB': {
-          setView(parsed.tab)
-          if (parsed.tab === 'memory') setMemory(false)
-          feedback(parsed.spokenReply)
-          speakRef.current(parsed.spokenReply)
-          return
-        }
-
-        case 'SELECT_BAY': {
-          const focusFloorBay = (idx: number) => {
-            setSelected(idx)
-            setView('floor')
-            setMemory(parsed.showHistory)
-            if (parsed.showHistory) {
-              const targetPlate = floorJobs[idx].plate
-              const hist = serviceHistory[targetPlate]
-              const histReply = hist
-                ? `${targetPlate}: last oil ${hist.lastOil}. ${hist.visits[0] ?? ''}`
-                : parsed.spokenReply
-              feedback(histReply)
-              speakRef.current(histReply)
-              return true
-            }
-            return false
-          }
-
-          if (parsed.selectLast) {
-            if (floorJobs.length === 0) {
-              feedback('No open bays on Workshop Floor')
-              return
-            }
-            if (focusFloorBay(floorJobs.length - 1)) return
-          } else if (parsed.plate) {
-            const clean = parsed.plate.replace(/\s+/g, '').toLowerCase()
-            const idx = floorJobs.findIndex((j) =>
-              j.plate.replace(/\s+/g, '').toLowerCase().includes(clean),
+          body: JSON.stringify({
+            text: trimmed,
+            activePlate: job?.plate,
+            currentView: view,
+            ...parserOptions,
+          }),
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data: { commands?: ParsedVoiceResult[]; parsed?: ParsedVoiceResult } | null) => {
+            if (!data) return
+            const rescued =
+              Array.isArray(data.commands) && data.commands.length > 0
+                ? data.commands
+                : data.parsed
+                  ? [data.parsed]
+                  : []
+            const usable = rescued.filter(
+              (c) => c.intent !== 'UNCERTAIN_INPUT' && (c.confidence === 'high' || c.confidence === 'medium'),
             )
-            if (idx >= 0) {
-              if (focusFloorBay(idx)) return
-            } else {
-              const archived = jobs.find((j) =>
-                j.plate.replace(/\s+/g, '').toLowerCase().includes(clean),
-              )
-              if (archived) {
-                setOpenRecord(archived.plate)
-                setView('memory')
-              } else {
-                feedback(`No bay or record found for ${parsed.plate}`)
-                return
-              }
-            }
-          } else if (parsed.modelQuery) {
-            const q = parsed.modelQuery.toLowerCase()
-            const shortBrand = q.split(/\s+/).pop() ?? q
-            const idx = floorJobs.findIndex(
-              (j) => j.model.toLowerCase().includes(q) || j.model.toLowerCase().includes(shortBrand),
-            )
-            if (idx >= 0) {
-              if (focusFloorBay(idx)) return
-            } else {
-              const archived = jobs.find(
-                (j) => j.model.toLowerCase().includes(q) || j.model.toLowerCase().includes(shortBrand),
-              )
-              if (archived) {
-                setOpenRecord(archived.plate)
-                setView('memory')
-              } else {
-                feedback(`No bike matching ${parsed.modelQuery}`)
-                return
-              }
-            }
-          } else if (parsed.customerQuery) {
-            const q = parsed.customerQuery.toLowerCase()
-            const idx = floorJobs.findIndex((j) => j.customer.toLowerCase().includes(q))
-            if (idx >= 0) {
-              if (focusFloorBay(idx)) return
-            } else {
-              const archived = jobs.find((j) => j.customer.toLowerCase().includes(q))
-              if (archived) {
-                setOpenRecord(archived.plate)
-                setView('memory')
-              } else {
-                feedback(`No customer matching ${parsed.customerQuery}`)
-                return
-              }
-            }
-          } else if (parsed.ordinal !== undefined) {
-            const zeroIdx = parsed.ordinal - 1
-            if (zeroIdx >= 0 && zeroIdx < floorJobs.length) {
-              if (focusFloorBay(zeroIdx)) return
-            } else {
-              feedback(`Bay ${parsed.ordinal} nahi mili — ${floorJobs.length} open bays hain`)
-              return
-            }
-          }
-          feedback(parsed.spokenReply)
-          speakRef.current(parsed.spokenReply)
-          return
-        }
-
-        case 'SET_CUSTOMER_PHONE': {
-          const target = findActiveJob(parsed.plate)
-          if (!target) {
-            feedback('Create or select an active bike card first')
-            return
-          }
-          updateJobByPlate(target.job.plate, (j) => ({
-            ...j,
-            customerPhone: parsed.phone,
-          }))
-          setSelected(target.activeIdx)
-          addActivity('Customer phone saved', `${parsed.phone} · ${target.job.plate}`)
-          feedback(`Customer phone ${parsed.phone} saved for ${target.job.plate}`)
-          speakRef.current(parsed.spokenReply)
-          return
-        }
-
-        case 'SET_CUSTOMER_NAME': {
-          const target = findActiveJob(parsed.plate)
-          if (!target) {
-            feedback('Create or select an active bike card first')
-            return
-          }
-          updateJobByPlate(target.job.plate, (j) => ({
-            ...j,
-            customer: parsed.customerName,
-            initials: computeInitials(parsed.customerName),
-          }))
-          setSelected(target.activeIdx)
-          addActivity('Customer name updated', `${parsed.customerName} · ${target.job.plate}`)
-          feedback(`Customer updated to ${parsed.customerName} on ${target.job.plate}`)
-          speakRef.current(parsed.spokenReply)
-          return
-        }
-
-        case 'SET_DEADLINE': {
-          const target = findActiveJob(parsed.plate)
-          if (!target) {
-            feedback('Create or select an active bike card first')
-            return
-          }
-          updateJobByPlate(target.job.plate, (j) => ({
-            ...j,
-            deadline: parsed.deadline,
-          }))
-          setSelected(target.activeIdx)
-          addActivity('Delivery deadline set', `${parsed.deadline} · ${target.job.plate}`)
-          feedback(`Deadline set to ${parsed.deadline} for ${target.job.plate}`)
-          speakRef.current(parsed.spokenReply)
-          return
-        }
-
-        case 'CREATE_JOB_CARD': {
-          const normalizedTarget = parsed.plate.replace(/\s+/g, '').toLowerCase()
-          const existingFloorIdx = floorJobs.findIndex(
-            (j) => j.plate.replace(/\s+/g, '').toLowerCase() === normalizedTarget,
-          )
-          if (existingFloorIdx >= 0) {
-            const existingJob = floorJobs[existingFloorIdx]
-            const incomingItems: LineItem[] = parsed.items.map((item) => ({
-              name: item.name,
-              detail: item.detail,
-              price: item.price,
-              category: item.category,
-              status: item.needsApproval ? 'approval' : undefined,
-              stock:
-                item.category === 'part'
-                  ? item.stock || isPartOutInStock(item.name) || undefined
-                  : undefined,
-            }))
-            updateJobByPlate(existingJob.plate, (j) => {
-              const nextItems = [...j.items]
-              for (const inc of incomingItems) {
-                const matchIdx = nextItems.findIndex((cur) =>
-                  matchItemByHint(cur.name, inc.name, cur.category),
-                )
-                if (matchIdx >= 0) {
-                  nextItems[matchIdx] = {
-                    ...nextItems[matchIdx],
-                    price: inc.price,
-                    status: inc.status ?? nextItems[matchIdx].status,
-                    stock: inc.stock ?? nextItems[matchIdx].stock,
-                  }
-                } else {
-                  nextItems.push(inc)
-                }
-              }
-              return {
-                ...j,
-                status:
-                  j.status === 'Draft' && incomingItems.some((i) => i.status === 'approval')
-                    ? 'Pending Approval'
-                    : j.status,
-                items: nextItems,
-              }
-            })
-            setSelected(existingFloorIdx)
-            setView('floor')
-            const reply = `Updated ${existingJob.plate} · ${incomingItems.map((i) => `${i.name} ₹${i.price}`).join(', ')}`
-            addActivity('Updated open bay', withPlateOnce(reply, existingJob.plate))
-            feedback(reply)
-            speakRef.current(reply)
-            return
-          }
-            const newItems: LineItem[] = parsed.items.map((item) => ({
-              name: item.name,
-              detail: item.detail,
-              price: item.price,
-              category: item.category,
-              status: item.needsApproval ? 'approval' : undefined,
-              stock:
-                item.category === 'part'
-                  ? item.stock || isPartOutInStock(item.name) || undefined
-                  : undefined,
-            }))
-            const newJob: Job = {
-              plate: parsed.plate,
-              model: parsed.vehicleModel,
-              customer: 'Walk-in Customer',
-              initials: 'WC',
-              status: newItems.some((i) => i.status === 'approval') ? 'Pending Approval' : 'Draft',
-              km: 'Just arrived',
-              color: parsed.color,
-              visit: 'Today',
-              items: newItems,
-            }
-            setJobs((prev) => [newJob, ...prev.filter((j) => j.plate.replace(/\s+/g, '').toLowerCase() !== normalizedTarget || j.paid)])
-            setSelected(0)
-            setView('floor')
-            addActivity('New job card created', withPlateOnce(parsed.summary, parsed.plate))
-            feedback(parsed.spokenReply)
-            speakRef.current(parsed.spokenReply)
-            return
-          }
-
-        case 'RECALL_HISTORY': {
-          const clean = parsed.plateQuery?.replace(/\s+/g, '').toLowerCase()
-          const floorMatchIdx = clean
-            ? floorJobs.findIndex((j) => j.plate.replace(/\s+/g, '').toLowerCase().includes(clean))
-            : activeJobIndex
-            if (floorMatchIdx >= 0) {
-              setSelected(floorMatchIdx)
-              setView('floor')
-              setMemory(true)
-              addActivity('Garage memory recalled', withPlateOnce(parsed.summary, floorJobs[floorMatchIdx].plate))
-              feedback(parsed.spokenReply)
-              speakRef.current(parsed.spokenReply)
-              return
-            }
-            // If the recalled plate was already paid/archived, jump straight to Garage Memory Vault
-            const archivedJob = clean
-              ? jobs.find((j) => j.plate.replace(/\s+/g, '').toLowerCase().includes(clean))
-              : undefined
-            if (archivedJob) {
-              setOpenRecord(archivedJob.plate)
-              setView('memory')
-              addActivity('Garage memory recalled', withPlateOnce(parsed.summary, archivedJob.plate))
-              feedback(parsed.spokenReply)
-              speakRef.current(parsed.spokenReply)
-              return
-            }
-            setView('memory')
-            addActivity('Garage memory recalled', parsed.summary)
-            feedback(parsed.spokenReply)
-            speakRef.current(parsed.spokenReply)
-            return
-          }
-
-        case 'UPDATE_PRICE': {
-          const target = findActiveJob(parsed.plate)
-          if (!target || target.job.items.length === 0) {
-            feedback('No active job card to update')
-            return
-          }
-          const targetJob = target.job
-
-          // Match an existing row in place (never append a duplicate row)
-          let itemIdx = -1
-          if (parsed.oldPrice !== undefined) {
-            itemIdx = targetJob.items.findIndex(
-              (i) =>
-                i.price === parsed.oldPrice &&
-                (!parsed.targetHint || matchItemByHint(i.name, parsed.targetHint, i.category)),
-            )
-            if (itemIdx < 0) {
-              itemIdx = targetJob.items.findIndex((i) => i.price === parsed.oldPrice)
-            }
-          }
-          if (itemIdx < 0 && parsed.targetHint) {
-            itemIdx = targetJob.items.findIndex((i) =>
-              matchItemByHint(i.name, parsed.targetHint!, i.category),
-            )
-          }
-          if (itemIdx < 0) {
-            itemIdx = targetJob.items.findIndex(
-              (i) => i.category === 'labour' || matchItemByHint(i.name, 'labour', i.category),
-            )
-          }
-          if (itemIdx < 0) {
-            itemIdx = 0
-          }
-
-          const targetItemName = targetJob.items[itemIdx].name
-          updateJobByPlate(targetJob.plate, (j) => ({
-            ...j,
-            items: j.items.map((item, i) =>
-              i === itemIdx
-                ? {
-                  ...item,
-                  price: parsed.newPrice,
-                  status: item.status === 'confirm' ? undefined : item.status,
-                }
-                : item,
-            ),
-          }))
-          setSelected(target.activeIdx)
-          addActivity(
-            'Price correction',
-            withPlateOnce(`${targetItemName} → ${money(parsed.newPrice)}`, targetJob.plate),
-          )
-          feedback(parsed.spokenReply)
-          speakRef.current(parsed.spokenReply)
-          return
-        }
-
-        case 'REMOVE_ITEM': {
-          const target = resolveWorkflowTarget(
-            parsed.plate,
-            parsed.customerQuery,
-            parsed.modelQuery,
-          )
-          if (!target) {
-            feedback('No active job card selected')
-            return
-          }
-          const targetJob = target.job
-          const itemIdx = targetJob.items.findIndex((i) =>
-            matchItemByHint(i.name, parsed.targetName, i.category),
-          )
-          if (itemIdx >= 0) {
-            const removed = targetJob.items[itemIdx]
-            const targetBill = total(targetJob)
-            setSelected(target.activeIdx)
-            setView('floor')
-            setPendingVoiceConfirm({
-              kind: 'REMOVE_ITEM',
-              plate: targetJob.plate,
-              customer: targetJob.customer,
-              model: targetJob.model,
-              bill: targetBill,
-              targetName: removed.name,
-              summary: `Remove ${removed.name} (${money(removed.price)}) from ${targetJob.customer} · ${targetJob.plate}`,
-            })
-            const confirmMsg = `Remove ${removed.name} (${removed.price} rupees) from ${targetJob.customer} (${targetJob.plate})? Say Yes or tap Confirm.`
-            feedback(confirmMsg)
-            speakRef.current(confirmMsg)
-          } else {
-            feedback(`"${parsed.targetName}" not found on ${targetJob.plate}`)
-          }
-          return
-        }
-
-        case 'ADD_ITEM': {
-          const target = findActiveJob(parsed.plate)
-          if (!target) {
-            feedback('Create or select an active bike card first')
-            return
-          }
-          const targetJob = target.job
-          let updatedExistingLabour = false
-          updateJobByPlate(targetJob.plate, (j) => {
-            const nextItems = [...j.items]
-            for (const item of parsed.items) {
-              // Never append a duplicate General Service Labour row if a labour row already exists
-              if (item.category === 'labour' || item.name === 'General Service Labour') {
-                const labourIdx = nextItems.findIndex(
-                  (existing) =>
-                    existing.category === 'labour' ||
-                    matchItemByHint(existing.name, 'labour', existing.category),
-                )
-                if (labourIdx >= 0) {
-                  updatedExistingLabour = true
-                  nextItems[labourIdx] = {
-                    ...nextItems[labourIdx],
-                    price: item.price,
-                    status: nextItems[labourIdx].status === 'confirm' ? undefined : nextItems[labourIdx].status,
-                  }
-                  continue
-                }
-              }
-              nextItems.push({
-                name: item.name,
-                detail: item.detail,
-                price: item.price,
-                category: item.category,
-                status: item.needsApproval ? 'approval' : undefined,
-                stock:
-                  item.category === 'part'
-                    ? item.stock || isPartOutInStock(item.name) || undefined
-                    : undefined,
-              })
-            }
-            return {
-              ...j,
-              status:
-                j.status === 'Draft' && parsed.items.some((i) => i.needsApproval)
-                  ? 'Pending Approval'
-                  : j.status,
-              items: nextItems,
+            if (usable.length > 0) {
+              applyParsedCommands(usable)
             }
           })
-          setSelected(target.activeIdx)
-          addActivity(
-            updatedExistingLabour ? 'Labour updated' : 'Part / service added',
-            withPlateOnce(parsed.summary, targetJob.plate),
-          )
-          feedback(parsed.spokenReply)
-          speakRef.current(parsed.spokenReply)
-          return
-        }
-
-        case 'ORDER_PARTS': {
-          const target = findActiveJob(parsed.plate)
-          if (!target) {
-            feedback('No active bike card for parts order')
-            return
-          }
-          const targetJob = target.job
-          updateJobByPlate(targetJob.plate, (j) => {
-            const updated = [...j.items]
-            for (const part of parsed.parts) {
-              const existingIdx = updated.findIndex((i) =>
-                matchItemByHint(i.name, part.name, i.category),
-              )
-              if (existingIdx >= 0) {
-                updated[existingIdx] = {
-                  ...updated[existingIdx],
-                  stock: true,
-                  ordered: false,
-                }
-              } else {
-                updated.push({
-                  name: part.name,
-                  detail: part.detail,
-                  price: part.price,
-                  category: part.category,
-                  stock: true,
-                  status: part.needsApproval ? 'approval' : undefined,
-                })
-              }
-            }
-            return { ...j, items: updated }
+          .catch(() => {
+            // Keep graceful local fallback
           })
-          addActivity('Parts added to runner', withPlateOnce(parsed.summary, targetJob.plate))
-          feedback(parsed.spokenReply)
-          speakRef.current(parsed.spokenReply)
-          return
-        }
-
-        case 'WORKFLOW_ACTION': {
-          const target = resolveWorkflowTarget(
-            parsed.plate,
-            parsed.customerQuery,
-            parsed.modelQuery,
-          )
-          if (!target) {
-            feedback('No open bay found for workflow action')
-            return
-          }
-          const targetJob = target.job
-          const targetBill = total(targetJob)
-          if (parsed.action === 'SEND_ESTIMATE') {
-            updateJobByPlate(targetJob.plate, (j) => ({
-              ...j,
-              status: j.status === 'Draft' ? 'Pending Approval' : j.status,
-            }))
-            setSelected(target.activeIdx)
-            addActivity('Estimate sent', `WhatsApp estimate · ${targetJob.customer} · ${targetJob.plate}`)
-            openWhatsAppShareModal(targetJob, false)
-            feedback(parsed.spokenReply)
-            speakRef.current(parsed.spokenReply)
-          } else if (parsed.action === 'APPROVE_ESTIMATE') {
-            setSelected(target.activeIdx)
-            setView('floor')
-            setPendingVoiceConfirm({
-              kind: 'APPROVE_ESTIMATE',
-              plate: targetJob.plate,
-              customer: targetJob.customer,
-              model: targetJob.model,
-              bill: targetBill,
-              summary: `Approve estimate ${money(targetBill)} for ${targetJob.customer} (${targetJob.model} · ${targetJob.plate})`,
-            })
-            const confirmMsg = `Approve estimate ${targetBill} rupees for ${targetJob.customer} (${targetJob.model} · ${targetJob.plate})? Say Yes or tap Confirm.`
-            feedback(confirmMsg)
-            speakRef.current(confirmMsg)
-          } else {
-            setSelected(target.activeIdx)
-            setView('floor')
-            setPendingVoiceConfirm({
-              kind: 'MARK_PAID',
-              plate: targetJob.plate,
-              customer: targetJob.customer,
-              model: targetJob.model,
-              bill: targetBill,
-              summary: `Mark ${targetJob.customer} (${targetJob.model} · ${targetJob.plate}) · ${money(targetBill)} as PAID`,
-            })
-            const confirmMsg = `Mark ${targetJob.customer} (${targetJob.model} · ${targetJob.plate}) ${targetBill} rupees as PAID? Say Haan or Yes, or tap Confirm.`
-            feedback(confirmMsg)
-            speakRef.current(confirmMsg)
-          }
-          return
-        }
-
-        case 'UNCERTAIN_INPUT': {
-          if (parsed.shouldFlagOnCard && job) {
-            updateJobByPlate(job.plate, (j) => ({
-              ...j,
-              items: [
-                ...j.items,
-                {
-                  name: parsed.suggestedName,
-                  detail: parsed.clarificationPrompt,
-                  price: parsed.suggestedPrice,
-                  status: 'confirm',
-                },
-              ],
-            }))
-            addActivity('Uncertain input flagged', withPlateOnce(parsed.summary, job.plate))
-            feedback(parsed.spokenReply)
-            speakRef.current(parsed.spokenReply)
-          } else {
-            // Do NOT dump fake ₹50 rows for casual/non-part speech
-            addActivity('Voice note (not added)', `“${parsed.rawText}”`)
-            feedback('Heard note — say a part or price to add to the job card')
-            speakRef.current(parsed.spokenReply)
-          }
-        }
       }
     },
     [
-      activeJobIndex,
-      addActivity,
+      applyParsedCommands,
       engineStatus.configured,
       executePendingVoiceConfirm,
       feedback,
-      findActiveJob,
       floorJobs,
-      isPartOutInStock,
       job,
       jobs,
       liveStockEntries,
-      openWhatsAppShareModal,
       pendingVoiceConfirm,
       shopSettings.defaultLabourRate,
-      updateJobByPlate,
+      shopSettings.shopName,
+      view,
     ],
   )
 
@@ -1246,6 +1766,7 @@ export default function Page() {
     isListening,
     isStandby,
     handsFreeEnabled,
+    voiceMode,
     needsGestureUnlock,
     wakeTriggered,
     interimTranscript,
@@ -1258,12 +1779,14 @@ export default function Page() {
     rearmMic,
     toggleListening,
     toggleHandsFree,
+    toggleVoiceMode,
     speak,
   } = useVoiceIO({
     language,
     autoArm: !customerViewPlate,
     onFinalTranscript: runCommand,
     onWakeWordDetected: handleWakeDetected,
+    onHydrateLanguage: setLanguage,
   })
 
   useEffect(() => {
@@ -1286,38 +1809,6 @@ export default function Page() {
   useEffect(() => {
     speakRef.current = speak
   }, [speak])
-
-  const outOfStock = useMemo(() => {
-    const map = new Map<string, { qty: number; plates: string[] }>()
-    unpaidJobs.forEach((j) =>
-      j.items
-        .filter((i) => i.stock)
-        .forEach((i) => {
-          const current = map.get(i.name) || { qty: 0, plates: [] }
-          current.qty++
-          if (!current.plates.includes(j.plate)) {
-            current.plates.push(j.plate)
-          }
-          map.set(i.name, current)
-        }),
-    )
-    stockInventory
-      .filter((s) => !s.inStock)
-      .forEach((s) => {
-        const existingKey = Array.from(map.keys()).find(
-          (k) => matchItemByHint(k, s.name, 'part') || matchItemByHint(s.name, k, 'part'),
-        )
-        if (!existingKey) {
-          map.set(s.name, { qty: 1, plates: ['Shop Stock Restock'] })
-        }
-      })
-    return map
-  }, [stockInventory, unpaidJobs])
-
-  const missingPartsCount = useMemo(
-    () => Array.from(outOfStock.values()).reduce((sum, info) => sum + info.qty, 0),
-    [outOfStock],
-  )
 
   const toggleStockStatus = useCallback((partId: string) => {
     const target = stockInventory.find((s) => s.partId === partId)
@@ -1506,7 +1997,7 @@ export default function Page() {
           ts: Date.now(),
         }
       }
-      updateJobByPlate(targetJob.plate, (current) => ({
+      updateJobById(targetJob.id, (current) => ({
         ...current,
         status: 'Approved',
         paid: true,
@@ -1524,12 +2015,13 @@ export default function Page() {
         speak(`${targetJob.plate} payment received, ${targetBill} rupees`)
       }
     },
-    [addActivity, customerViewPlate, feedback, speak, updateJobByPlate],
+    [addActivity, customerViewPlate, feedback, speak, updateJobById],
   )
 
   const confirmPrice = (targetJob: Job, index: number) => {
     const item = targetJob.items[index]
-    updateJobByPlate(targetJob.plate, (j) => ({
+    pushUndoSnapshot(jobs)
+    updateJobById(targetJob.id, (j) => ({
       ...j,
       items: j.items.map((line, i) =>
         i === index ? { ...line, status: undefined, detail: 'Price confirmed by mechanic' } : line,
@@ -1541,7 +2033,8 @@ export default function Page() {
 
   const removeItem = (targetJob: Job, index: number) => {
     const item = targetJob.items[index]
-    updateJobByPlate(targetJob.plate, (j) => ({
+    pushUndoSnapshot(jobs)
+    updateJobById(targetJob.id, (j) => ({
       ...j,
       items: j.items.filter((_, i) => i !== index),
     }))
@@ -1577,6 +2070,9 @@ export default function Page() {
     setJobs(seedJobs)
     setActivity(initialLog)
     setSessionPaidPlates([])
+    setUndoStack([])
+    setPendingVoiceConfirm(null)
+    setFlashRow(null)
     setSelected(0)
     setMemory(false)
     setOpenRecord(null)
@@ -1598,7 +2094,7 @@ export default function Page() {
     } catch {
       // ignore storage errors
     }
-    feedback('Demo reset to 3 seeded workshop bikes')
+    feedback('Demo reset to 3 active bays + 3 paid records')
     speak('Demo reset ho gaya')
   }
 
@@ -1769,7 +2265,7 @@ export default function Page() {
         </div>
       )}
       {view === 'floor' && <>
-        <section className="hero-intro"><div className="hero-kicker"><Sparkles size={13} /> THEME · VOICE-FIRST GARAGE FOR INDIA <Wrench size={13} /></div><h1>Hands-free garage, <em>built for India.</em></h1><p>India Runs on Voice: A voice-first workshop console made for local roadside mechanics.<br />Built hands-free with Wispr Flow. Speak in Hinglish, Telugu, or Hindi.</p><div className="live-summary"><span><i className="summary-open" /> {floorJobs.filter(j => !j.paid).length.toString().padStart(2, '0')} OPEN BAYS</span><b>·</b><span><i className="summary-pending" /> {floorJobs.reduce((count, j) => count + j.items.filter(item => item.status === 'approval' || item.status === 'confirm').length + (j.status === 'Pending Approval' && !j.paid ? 1 : 0), 0).toString().padStart(2, '0')} PENDING</span><b>·</b><span><strong>{money(floorJobs.filter(j => !j.paid).reduce((sum, j) => sum + total(j), 0))}</strong> EST.</span></div></section>
+        <section className="hero-intro"><div className="hero-kicker"><Sparkles size={13} /> THEME · VOICE-FIRST GARAGE FOR INDIA <Wrench size={13} /></div><h1>Hands-free garage, <em>built for India.</em></h1><p>India Runs on Voice: A voice-first workshop console made for local roadside mechanics.<br />Built hands-free with Wispr Flow. Speak in Hinglish, Telugu, or Hindi.</p><div className="live-summary"><span><i className="summary-open" /> {floorJobs.filter(j => !j.paid).length.toString().padStart(2, '0')} OPEN BAYS</span><b>·</b><span><i className="summary-pending" /> {floorJobs.reduce((count, j) => count + j.items.filter(item => item.status === 'approval' || item.status === 'confirm').length + (j.status === 'Pending Approval' && !j.paid ? 1 : 0), 0).toString().padStart(2, '0')} PENDING</span><b>·</b><span><strong>{money(floorJobs.filter(j => !j.paid).reduce((sum, j) => sum + total(j), 0))}</strong> EST.</span><b>·</b><button type="button" className="summary-kpi-link" onClick={() => { setMemoryFilter('Paid Bills'); setView('memory') }} title="View collected bills in Garage Memory">PAID RECORDS · <strong>{money(paidCollectedTotal)}</strong></button></div></section>
         <section className="bay-stage" aria-label="Workshop bays">
           <WheelMark className="side-wheel" /><div className="sparkle-doodle"><Sparkles size={23} /><span><Sparkles size={15} /></span></div><Gear className="side-gear" /><WrenchArt />
           {floorJobs.length + 1 > 4 && (
@@ -1799,7 +2295,7 @@ export default function Page() {
               {
                 floorJobs.map((j, i) => {
                   const jBill = total(j)
-                  return <div key={j.plate} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(i) } }} className={`bay-card ${selected === i ? 'expanded' : 'collapsed'} ${j.color}`} onClick={() => { setSelected(i) }} aria-expanded={selected === i}>
+                  return <div key={j.id} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(i) } }} className={`bay-card ${selected === i ? 'expanded' : 'collapsed'} ${j.color}`} onClick={() => { setSelected(i) }} aria-expanded={selected === i}>
               <div className="bay-card-head"><span className="bay-number">{(i + 1).toString().padStart(2, '0')}{selected === i && <small> · ACTIVE BAY</small>}</span><span className="bay-card-state">{selected === i ? (j.paid ? <span className="status status-approved"><i />Paid</span> : <StatusPill status={j.status}/>) : null}</span></div>
                   {
                     selected === i ? <div className="expanded-bay">
@@ -1812,7 +2308,7 @@ export default function Page() {
                               type="text"
                               className="bay-name-input"
                               value={j.customer}
-                              onChange={e => updateJobByPlate(j.plate, cur => ({
+                              onChange={e => updateJobById(j.id, cur => ({
                                 ...cur,
                                 customer: e.target.value,
                                 initials: computeInitials(e.target.value),
@@ -1826,7 +2322,7 @@ export default function Page() {
                             <input
                               type="tel"
                               value={j.customerPhone ?? ''}
-                              onChange={e => updateJobByPlate(j.plate, cur => ({ ...cur, customerPhone: e.target.value }))}
+                              onChange={e => updateJobById(j.id, cur => ({ ...cur, customerPhone: e.target.value }))}
                               placeholder="Customer phone"
                               aria-label={`Customer phone for ${j.plate}`}
                             />
@@ -1836,7 +2332,7 @@ export default function Page() {
                             <input
                               type="text"
                               value={j.deadline ?? ''}
-                              onChange={e => updateJobByPlate(j.plate, cur => ({ ...cur, deadline: e.target.value }))}
+                              onChange={e => updateJobById(j.id, cur => ({ ...cur, deadline: e.target.value }))}
                               placeholder="Deadline"
                               aria-label={`Delivery deadline for ${j.plate}`}
                             />
@@ -1844,8 +2340,8 @@ export default function Page() {
                           <small>{j.km}</small>
                         </div>
                         {memory && <div className="memory-note"><History size={15} /><span><b>Garage Memory:</b> Last Engine Oil changed {serviceHistory[j.plate]?.lastOil ?? j.visit} · Chain Slack Adjusted</span><button onClick={e => { e.stopPropagation(); setOpenRecord(j.plate); setView('memory') }}>View Full Record <ArrowRight size={12} /></button><button aria-label="Hide garage memory note" onClick={() => setMemory(false)}><X size={13} /></button></div>}
-                        <div className="job-slip"><div className="slip-caption"><span>PARTS &amp; LABOUR</span><span>QTY&nbsp;&nbsp;&nbsp; AMOUNT</span></div><div className="slip-rows">{j.items.map((item, idx) => <div className={`slip-row ${item.status ? 'slip-attention' : ''}`} key={`${item.name}-${idx}`}><div className="slip-name"><span>{item.name}</span>{item.status === 'approval' && <small className="needs-approval">{money(item.price)} · Needs Approval</small>}{item.status === 'confirm' && <small className="confirm-price">Confirm Price? <button onClick={e => { e.stopPropagation(); confirmPrice(j, idx) }} aria-label="Confirm price"><Check size={12} /></button><button onClick={e => { e.stopPropagation(); removeItem(j, idx) }} aria-label="Remove item"><X size={12} /></button></small>}</div><small className="slip-meta">{item.detail}{item.ordered && <b className="ordered-tag"> · ORDERED</b>}{item.stock && <b className="order-needed-tag"> · NEEDS ORDER</b>}</small><b>{money(item.price)}</b></div>)}</div><div className="slip-total"><strong>Total</strong><b>{money(jBill)}</b></div></div>
-                        <div className="expanded-actions"><button className="send-estimate" onClick={e => { e.stopPropagation(); updateJobByPlate(j.plate, cur => ({ ...cur, status: cur.status === 'Draft' ? 'Pending Approval' : cur.status })); openWhatsAppShareModal(j, true); addActivity('Estimate sent', `WhatsApp estimate · ${j.customer} · ${j.plate}`); feedback(`WhatsApp estimate ready for ${j.customer}`) }}><MessageCircle size={15} /> Send Estimate</button><button className="send-parts" onClick={e => { e.stopPropagation(); setView('parts'); feedback('Parts required added to runner') }}><ShoppingBag size={15} /> Parts Runner</button><a className="send-parts bay-live-link" href={buildCustomerLivePath(j.plate)} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} title="Open live customer screen in new tab"><ExternalLink size={13} /> Live Link</a></div>
+                        <div className="job-slip"><div className="slip-caption"><span>PARTS &amp; LABOUR</span><span>QTY&nbsp;&nbsp;&nbsp; AMOUNT</span></div><div className="slip-rows">{j.items.map((item, idx) => { const isFlashed = flashRow?.plate === j.plate && flashRow.itemName === item.name; return <div data-flash={isFlashed ? 'true' : undefined} className={`slip-row ${item.status ? 'slip-attention' : ''} ${isFlashed ? 'row-flash' : ''}`} key={`${j.id}-${item.name}-${idx}`}><div className="slip-name"><span>{item.name}</span>{item.status === 'approval' && <small className="needs-approval">{money(item.price)} · Needs Approval</small>}{item.status === 'confirm' && <small className="confirm-price">Confirm Price? <button onClick={e => { e.stopPropagation(); confirmPrice(j, idx) }} aria-label="Confirm price"><Check size={12} /></button><button onClick={e => { e.stopPropagation(); removeItem(j, idx) }} aria-label="Remove item"><X size={12} /></button></small>}</div><small className="slip-meta">{item.detail}{item.ordered && <b className="ordered-tag"> · ORDERED</b>}{item.stock && <b className="order-needed-tag"> · NEEDS ORDER</b>}</small><b>{money(item.price)}</b></div> })}</div><div className="slip-total"><strong>Total</strong><b>{money(jBill)}</b></div></div>
+                        <div className="expanded-actions"><button className="send-estimate" onClick={e => { e.stopPropagation(); updateJobById(j.id, cur => ({ ...cur, status: cur.status === 'Draft' ? 'Pending Approval' : cur.status })); openWhatsAppShareModal(j, true); addActivity('Estimate sent', `WhatsApp estimate · ${j.customer} · ${j.plate}`); feedback(`WhatsApp estimate ready for ${j.customer}`) }}><MessageCircle size={15} /> Send Estimate</button><button className="send-parts" onClick={e => { e.stopPropagation(); setView('parts'); feedback('Parts required added to runner') }}><ShoppingBag size={15} /> Parts Runner</button><a className="send-parts bay-live-link" href={buildCustomerLivePath(j.plate)} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} title="Open live customer screen in new tab"><ExternalLink size={13} /> Live Link</a></div>
                       </div>
                       <div className="phone-card" role="group" aria-label="Customer estimate and payment card. Activate to expand." tabIndex={0} onClick={e => { if (!(e.target instanceof Element) || !e.target.closest('button')) setPaymentPlate(j.plate) }} onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); setPaymentPlate(j.plate) } }} onMouseMove={e => { const r = e.currentTarget.getBoundingClientRect(); e.currentTarget.style.setProperty('--tilt-x', `${((e.clientY - r.top) / r.height - .5) * -6}deg`); e.currentTarget.style.setProperty('--tilt-y', `${((e.clientX - r.left) / r.width - .5) * 7}deg`) }} onMouseLeave={e => { e.currentTarget.style.setProperty('--tilt-x', '0deg'); e.currentTarget.style.setProperty('--tilt-y', '0deg') }}>
                         <button className="expand-payment" onClick={e => { e.stopPropagation(); setPaymentPlate(j.plate) }}>Expand / Full Pay View <ArrowRight size={11} /></button>
@@ -2028,7 +2524,7 @@ export default function Page() {
       )}
     </section>}
     {view === 'log' && <section className="secondary-screen"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><div className="secondary-heading"><span>VOICE LOG / THIS SHIFT</span><h2>Every word, accounted for.</h2><p>A live trail of the commands moving your workshop.</p></div><div className="voice-log">{activity.map((entry, i) => <div className="log-row" key={`${entry.time}-${i}`}><span>{String(i + 1).padStart(2, '0')}</span><time>{entry.time}</time><div><b>{entry.title}</b><small>{entry.text}</small></div><CheckCircle2 size={16} /></div>)}</div></section>}
-    {view === 'memory' && <section className="secondary-screen memory-screen"><div className="memory-toolbar"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><button type="button" className="reset-demo-btn" onClick={resetDemo}><RotateCcw size={13} /> Reset Demo</button></div><div className="secondary-heading"><span>GARAGE MEMORY / RECORDS VAULT</span><h2>Every visit, kept in view.</h2><p>A live record of every vehicle, repair, approval and payment.</p></div><div className="vault-summary"><span><b>{jobs.length}</b> VEHICLES</span><span><b>{unpaidJobs.length}</b> OPEN BAYS</span><span><b>{money(jobs.reduce((sum, record) => sum + total(record), 0))}</b> RECORDED TOTAL</span></div><label className="vault-search"><History size={18} /><input value={memoryQuery} onChange={e => setMemoryQuery(e.target.value)} placeholder="Search 4-digit plate, vehicle model, or customer name" aria-label="Search garage memory" /><span>LIVE SEARCH</span></label><div className="memory-filters">{(['All Records', 'Active Bays', 'Paid Bills', 'Past Service History'] as MemoryFilter[]).map(filter => <button key={filter} className={memoryFilter === filter ? 'selected' : ''} onClick={() => setMemoryFilter(filter)}>{filter}{filter === 'All Records' && <b>{jobs.length}</b>}</button>)}</div><div className="memory-records">{filteredRecords.map(record => { const floorIdx = floorJobs.findIndex(candidate => candidate.plate === record.plate); const history = serviceHistory[record.plate] ?? { lastOil: record.visit, visits: [`${record.visit} · Service visit recorded`] }; const isOpen = openRecord === record.plate; return <article className="memory-record" key={record.plate}><div className="memory-record-head"><Plate value={record.plate} /><div><h3>{record.model}</h3><p>{record.customer} · Last visit {record.visit}</p></div><span className={`record-badge ${record.paid ? 'record-paid' : ''}`}>{record.paid ? 'PAID' : record.status.toUpperCase()}</span></div><div className="record-facts"><span><small>LAST OIL CHANGE</small><b>{history.lastOil}</b></span><span><small>VISITS IN RECORD</small><b>{history.visits.length}</b></span><span><small>ITEMIZED TOTAL</small><b>{money(total(record))}</b></span></div><div className="record-job"><div><b>Current job card</b><span>{record.items.map(item => `${item.name} ${money(item.price)}${item.ordered ? ' · Ordered' : item.stock ? ' · To order' : ''}`).join(' · ')}</span></div><strong>{money(total(record))}</strong></div>{isOpen && <div className="record-history"><b>Service history &amp; activity</b>{history.visits.map(visit => <div key={visit}><Clock3 size={14} />{visit}</div>)}{activity.filter(entry => entry.text.includes(record.plate)).slice(0, 4).map((entry, index) => <div key={`${entry.time}-${index}`}><Clock3 size={14} /><time>{entry.time}</time>{entry.title} · {entry.text}</div>)}<div><CheckCircle2 size={14} />{record.status} job · {record.items.length} line items · {money(total(record))}</div>{record.paid && <div><CheckCircle2 size={14} />Bill paid · {record.paidAt ?? record.visit}</div>}</div>}<div className="record-actions"><button onClick={() => setOpenRecord(isOpen ? null : record.plate)}>{isOpen ? 'Hide full record' : 'View full history'} <ArrowRight size={13} /></button>{!record.paid && floorIdx >= 0 && <button onClick={() => { setSelected(floorIdx); setView('floor') }}>Open active bay <ArrowRight size={13} /></button>}</div></article> })}{filteredRecords.length === 0 && <div className="empty-records"><History size={22} /><b>No matching garage records</b><span>Try a plate number, model, or customer name.</span></div>}</div></section>}
+    {view === 'memory' && <section className="secondary-screen memory-screen"><div className="memory-toolbar"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><button type="button" className="reset-demo-btn" onClick={resetDemo}><RotateCcw size={13} /> Reset Demo</button></div><div className="secondary-heading"><span>GARAGE MEMORY / RECORDS VAULT</span><h2>Every visit, kept in view.</h2><p>A live record of every vehicle, repair, approval and payment.</p></div><div className="vault-summary"><span><b>{jobs.length}</b> VEHICLES</span><span><b>{unpaidJobs.length}</b> OPEN BAYS</span><span><b>{money(jobs.reduce((sum, record) => sum + total(record), 0))}</b> RECORDED TOTAL</span></div><label className="vault-search"><History size={18} /><input value={memoryQuery} onChange={e => setMemoryQuery(e.target.value)} placeholder="Search 4-digit plate, vehicle model, or customer name" aria-label="Search garage memory" /><span>LIVE SEARCH</span></label><div className="memory-filters">{(['All Records', 'Active Bays', 'Paid Bills', 'Past Service History'] as MemoryFilter[]).map(filter => <button key={filter} className={memoryFilter === filter ? 'selected' : ''} onClick={() => setMemoryFilter(filter)}>{filter}{filter === 'All Records' && <b>{jobs.length}</b>}</button>)}</div><div className="memory-records">{filteredRecords.map(record => { const floorIdx = floorJobs.findIndex(candidate => candidate.id === record.id); const history = serviceHistory[record.plate] ?? { lastOil: record.visit, visits: [`${record.visit} · Service visit recorded`] }; const isOpen = openRecord === record.id || openRecord === record.plate; return <article className="memory-record" key={record.id}><div className="memory-record-head"><Plate value={record.plate} /><div><h3>{record.model}</h3><p>{record.customer} · Last visit {record.visit}</p></div><span className={`record-badge ${record.paid ? 'record-paid' : ''}`}>{record.paid ? 'PAID' : record.status.toUpperCase()}</span></div><div className="record-facts"><span><small>LAST OIL CHANGE</small><b>{history.lastOil}</b></span><span><small>VISITS IN RECORD</small><b>{history.visits.length}</b></span><span><small>ITEMIZED TOTAL</small><b>{money(total(record))}</b></span></div><div className="record-job"><div><b>Current job card</b><span>{record.items.map(item => `${item.name} ${money(item.price)}${item.ordered ? ' · Ordered' : item.stock ? ' · To order' : ''}`).join(' · ')}</span></div><strong>{money(total(record))}</strong></div>{isOpen && <div className="record-history"><b>Service history &amp; activity</b>{history.visits.map(visit => <div key={visit}><Clock3 size={14} />{visit}</div>)}{activity.filter(entry => entry.text.includes(record.plate)).slice(0, 4).map((entry, index) => <div key={`${entry.time}-${index}`}><Clock3 size={14} /><time>{entry.time}</time>{entry.title} · {entry.text}</div>)}<div><CheckCircle2 size={14} />{record.status} job · {record.items.length} line items · {money(total(record))}</div>{record.paid && <div><CheckCircle2 size={14} />Bill paid · {record.paidAt ?? record.visit}</div>}</div>}<div className="record-actions"><button onClick={() => setOpenRecord(isOpen ? null : record.id)}>{isOpen ? 'Hide full record' : 'View full history'} <ArrowRight size={13} /></button>{!record.paid && floorIdx >= 0 && <button onClick={() => { setSelected(floorIdx); setView('floor') }}>Open active bay <ArrowRight size={13} /></button>}</div></article> })}{filteredRecords.length === 0 && <div className="empty-records"><History size={22} /><b>No matching garage records</b><span>Try a plate number, model, or customer name.</span></div>}</div></section>}
     {view === 'admin' && <section className="secondary-screen admin-screen"><div className="memory-toolbar"><button className="back-workshop" onClick={() => setView('floor')}><ArrowRight size={15} /> Back to Workshop</button><button type="button" className="reset-demo-btn" onClick={resetDemo}><RotateCcw size={13} /> Reset Defaults</button></div><div className="secondary-heading"><span>ADMIN / SHOP SETTINGS</span><h2>Your garage, your rules.</h2><p>Edit shop identity, UPI handle, WhatsApp number, and default labour rate.</p></div><div className="admin-grid"><form className="admin-form" onSubmit={e => { e.preventDefault(); try { window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(shopSettings)) } catch { /* ignore */ }; feedback('Settings saved — QR & WhatsApp updated'); speak('Settings save ho gayi') }}><div className="admin-field"><label htmlFor="adm-shop">Shop Name</label><input id="adm-shop" value={shopSettings.shopName} onChange={e => setShopSettings(p => ({ ...p, shopName: e.target.value }))} placeholder="Balaji Two-Wheeler Works" /></div><div className="admin-field"><label htmlFor="adm-upi">UPI ID (QR Handle)</label><input id="adm-upi" value={shopSettings.upiId} onChange={e => setShopSettings(p => ({ ...p, upiId: e.target.value }))} placeholder="yourshop@upi" /></div><div className="admin-field-row"><div className="admin-field"><label htmlFor="adm-mech">Mechanic Name</label><input id="adm-mech" value={shopSettings.mechName} onChange={e => setShopSettings(p => ({ ...p, mechName: e.target.value }))} placeholder="Ustaad" /></div><div className="admin-field"><label htmlFor="adm-labour">Default Labour Rate (₹)</label><input id="adm-labour" type="number" min={50} max={5000} value={shopSettings.defaultLabourRate} onChange={e => setShopSettings(p => ({ ...p, defaultLabourRate: Number.parseInt(e.target.value, 10) || 350 }))} /></div></div><div className="admin-field"><label htmlFor="adm-wa">WhatsApp / Phone Number</label><input id="adm-wa" type="tel" value={shopSettings.whatsapp} onChange={e => setShopSettings(p => ({ ...p, whatsapp: e.target.value }))} placeholder="919876543210 (optional country code)" /><small>Prefills recipient in WhatsApp share; leave blank to pick contact on WhatsApp.</small></div><button type="submit" className="admin-save"><Check size={15} /> Save Settings</button></form><aside className="admin-preview-card"><span>LIVE CUSTOMER BILL PREVIEW</span><h3>{shopSettings.shopName || DEFAULT_SHOP_SETTINGS.shopName}</h3><p>Mechanic: {shopSettings.mechName || 'Ustaad'} · Default Labour: {money(shopSettings.defaultLabourRate)}</p><div className="admin-qr-wrap"><QrCode value={paymentLink(floorJobs[0] ?? seedJobs[0], total(floorJobs[0] ?? seedJobs[0]), shopSettings)} size={132} /></div><b>{shopSettings.upiId || DEFAULT_SHOP_SETTINGS.upiId}</b><small>Saved locally &amp; synced live across open browser tabs via BroadcastChannel.</small></aside></div></section>}
     {(isListening || wakeTriggered || interimTranscript.trim().length > 0) && (
       <section className="live-transcript-tray" aria-live="polite" aria-label="Live spoken transcript">
@@ -2110,12 +2606,18 @@ export default function Page() {
             toggleHandsFree()
             feedback(
               turningOn
-                ? "Hands-free ON — say 'Ustaad' anytime"
+                ? voiceMode === 'direct'
+                  ? 'Direct Voice Mode ON — speak any command anytime'
+                  : "Hands-free ON — say 'Ustaad' anytime"
                 : 'Hands-free standby stopped',
             )
           }}
           aria-pressed={handsFreeEnabled}
-          title="Keep mic on standby for wake word 'Ustaad'"
+          title={
+            voiceMode === 'direct'
+              ? 'Keep mic on Direct Mode (no wake word needed)'
+              : "Keep mic on standby for wake word 'Ustaad'"
+          }
         >
           {handsFreeEnabled ? (
             <>
@@ -2124,18 +2626,36 @@ export default function Page() {
                 {isListening
                   ? wakeTriggered
                     ? 'Ustaad Heard! Listening...'
-                    : 'Ustaad Active'
+                    : 'Listening...'
                   : needsGestureUnlock
                     ? 'Click anywhere once to unlock mic'
-                    : "Listening for 'Ustaad'..."}
+                    : voiceMode === 'direct'
+                      ? 'Direct Mode Ready'
+                      : "Listening for 'Ustaad'..."}
               </span>
             </>
           ) : (
             <>
               <Radio size={13} />
-              <span>Hands-Free: Say &apos;Ustaad&apos;</span>
+              <span>{voiceMode === 'direct' ? 'Direct Mode' : "Hands-Free: 'Ustaad'"}</span>
             </>
           )}
+        </button>
+        <button
+          type="button"
+          className={`voice-mode-btn ${voiceMode === 'direct' ? 'direct' : ''}`}
+          onClick={() => {
+            const next = toggleVoiceMode()
+            feedback(
+              next === 'direct'
+                ? 'Direct Mode ON — speak commands directly without wake word'
+                : "Wake Mode ON — say 'Ustaad' before your command",
+            )
+          }}
+          aria-pressed={voiceMode === 'direct'}
+          title="Switch between Wake Word ('Ustaad') and Direct Voice Mode"
+        >
+          {voiceMode === 'direct' ? 'Mode: Direct' : 'Mode: Wake'}
         </button>
         {(!isListening && !isStandby) || micError ? (
           <button
@@ -2171,31 +2691,64 @@ export default function Page() {
           aria-label="Voice command"
           value={isListening && interimTranscript ? interimTranscript : dictation}
           onChange={e => {
-            if (!isListening) setDictation(e.target.value)
+            if (isListening) return
+            const nextVal = e.target.value
+            const deltaLen = nextVal.length - dictation.length
+            setDictation(nextVal)
+            if (wisprBurstTimerRef.current !== null) {
+              window.clearTimeout(wisprBurstTimerRef.current)
+              wisprBurstTimerRef.current = null
+            }
+            if (deltaLen >= 6 && nextVal.trim().length >= 6 && /\s/.test(nextVal.trim())) {
+              setWisprAutoPending(true)
+              wisprBurstTimerRef.current = window.setTimeout(() => {
+                wisprBurstTimerRef.current = null
+                setWisprAutoPending(false)
+                runCommand(nextVal)
+              }, 1500)
+            } else {
+              setWisprAutoPending(false)
+            }
           }}
           onKeyDown={e => {
+            if (e.key === 'Escape') {
+              if (wisprBurstTimerRef.current !== null) {
+                window.clearTimeout(wisprBurstTimerRef.current)
+                wisprBurstTimerRef.current = null
+              }
+              setWisprAutoPending(false)
+              return
+            }
             if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               runCommand(dictation)
             }
           }}
           placeholder={
             isStandby
-              ? "Say 'Ustaad' followed by your command..."
+              ? voiceMode === 'direct'
+                ? 'Direct Mode active — speak any workshop command...'
+                : "Say 'Ustaad' followed by your command..."
               : 'Speak via Wispr Flow or tap mic…'
           }
         />
-        {micError ? (
+        {wisprAutoPending ? (
+          <small className="wispr-auto-text">Wispr Flow detected · auto-running in 1.5s...</small>
+        ) : micError ? (
           <small className="mic-error-text">{micError}</small>
         ) : isListening ? (
           <small>
             {wakeTriggered ? 'Ustaad Heard! Listening... ' : 'Listening... '}
-            pause 4.5s or say &apos;done&apos; / &apos;bas&apos; to send
+            pause 3.0s or say &apos;done&apos; / &apos;bas&apos; to send
             {silenceSecondsLeft !== null ? ` (${silenceSecondsLeft.toFixed(1)}s)` : ''}
           </small>
         ) : isStandby ? (
-          <small>Standby active ({VOICE_LANGUAGE_LOCALE[language]}) — say &ldquo;Ustaad&rdquo; or &ldquo;ఉస్తాద్&rdquo; to start</small>
+          <small>
+            {voiceMode === 'direct'
+              ? `Direct Mode active (${VOICE_LANGUAGE_LOCALE[language]}) — speak any command directly`
+              : `Standby active (${VOICE_LANGUAGE_LOCALE[language]}) — say “Ustaad” or “ఉస్తాద్” to start`}
+          </small>
         ) : needsGestureUnlock ? (
-          <small>Hands-free armed — click anywhere once to unlock mic for &ldquo;Ustaad&rdquo; wake word</small>
+          <small>Hands-free armed — click anywhere once to unlock mic</small>
         ) : (
           <small>“add clutch plate ₹850”, “TS 09 4421 approved”, “pe kar diya”</small>
         )}

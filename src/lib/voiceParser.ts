@@ -10,7 +10,9 @@ import {
 
 export interface ParseVoiceOptions {
   defaultLabourRate?: number
+  defaultRtoPrefix?: string
   liveStock?: LiveStockPartEntry[]
+  activePlates?: string[]
   activeItemNames?: string[]
   activeCustomerNames?: string[]
 }
@@ -37,10 +39,14 @@ export type ParsedVoiceResult =
   | {
       intent: 'SELECT_BAY'
       ordinal?: number
+      bayIndex?: number
       selectLast?: boolean
       plate?: string
+      targetPlate?: string
       modelQuery?: string
+      targetModel?: string
       customerQuery?: string
+      targetCustomer?: string
       showHistory: boolean
       confidence: 'high'
       spokenReply: string
@@ -50,6 +56,9 @@ export type ParsedVoiceResult =
       intent: 'SET_CUSTOMER_PHONE'
       phone: string
       plate?: string
+      targetPlate?: string
+      targetCustomer?: string
+      targetModel?: string
       confidence: 'high'
       spokenReply: string
       summary: string
@@ -58,6 +67,9 @@ export type ParsedVoiceResult =
       intent: 'SET_CUSTOMER_NAME'
       customerName: string
       plate?: string
+      targetPlate?: string
+      targetCustomer?: string
+      targetModel?: string
       confidence: 'high'
       spokenReply: string
       summary: string
@@ -66,6 +78,9 @@ export type ParsedVoiceResult =
       intent: 'SET_DEADLINE'
       deadline: string
       plate?: string
+      targetPlate?: string
+      targetCustomer?: string
+      targetModel?: string
       confidence: 'high'
       spokenReply: string
       summary: string
@@ -83,6 +98,9 @@ export type ParsedVoiceResult =
   | {
       intent: 'RECALL_HISTORY'
       plateQuery?: string
+      targetPlate?: string
+      targetCustomer?: string
+      targetModel?: string
       confidence: VoiceConfidence
       spokenReply: string
       summary: string
@@ -93,6 +111,9 @@ export type ParsedVoiceResult =
       newPrice: number
       targetHint?: string
       plate?: string
+      targetPlate?: string
+      targetCustomer?: string
+      targetModel?: string
       confidence: VoiceConfidence
       spokenReply: string
       summary: string
@@ -101,8 +122,11 @@ export type ParsedVoiceResult =
       intent: 'REMOVE_ITEM'
       targetName: string
       plate?: string
+      targetPlate?: string
       modelQuery?: string
+      targetModel?: string
       customerQuery?: string
+      targetCustomer?: string
       explicitTarget?: boolean
       confidence: VoiceConfidence
       spokenReply: string
@@ -112,6 +136,9 @@ export type ParsedVoiceResult =
       intent: 'ADD_ITEM'
       items: ParsedLineItem[]
       plate?: string
+      targetPlate?: string
+      targetCustomer?: string
+      targetModel?: string
       confidence: VoiceConfidence
       spokenReply: string
       summary: string
@@ -120,6 +147,9 @@ export type ParsedVoiceResult =
       intent: 'ORDER_PARTS'
       parts: ParsedLineItem[]
       plate?: string
+      targetPlate?: string
+      targetCustomer?: string
+      targetModel?: string
       confidence: VoiceConfidence
       spokenReply: string
       summary: string
@@ -128,10 +158,36 @@ export type ParsedVoiceResult =
       intent: 'WORKFLOW_ACTION'
       action: 'SEND_ESTIMATE' | 'APPROVE_ESTIMATE' | 'MARK_PAID'
       plate?: string
+      targetPlate?: string
       modelQuery?: string
+      targetModel?: string
       customerQuery?: string
+      targetCustomer?: string
       explicitTarget?: boolean
       confidence: VoiceConfidence
+      spokenReply: string
+      summary: string
+    }
+  | {
+      intent: 'UNDO_LAST'
+      confidence: 'high'
+      spokenReply: string
+      summary: string
+    }
+  | {
+      intent: 'VOICE_UI_ACTION'
+      uiAction: 'NEXT_BAY' | 'PREV_BAY' | 'OPEN_PAY' | 'CLOSE_MODAL'
+      confidence: 'high'
+      spokenReply: string
+      summary: string
+    }
+  | {
+      intent: 'READ_SUMMARY'
+      scope: 'ACTIVE_BILL' | 'DAILY_KHATA'
+      targetPlate?: string
+      targetCustomer?: string
+      targetModel?: string
+      confidence: 'high'
       spokenReply: string
       summary: string
     }
@@ -158,6 +214,13 @@ const PURE_ORDINAL_MAP: Record<string, number> = {
   third: 3, '3rd': 3, teesra: 3, teesri: 3, tisra: 3, mudova: 3, muduva: 3, moodava: 3,
   fourth: 4, '4th': 4, chautha: 4, chauthi: 4, naalugava: 4,
   fifth: 5, '5th': 5, paanchva: 5, panchva: 5, aidava: 5,
+  sixth: 6, '6th': 6, chhata: 6, chhatha: 6, arava: 6,
+  seventh: 7, '7th': 7, saatva: 7, satva: 7, edava: 7,
+  eighth: 8, '8th': 8, aathva: 8, athva: 8, enimidava: 8,
+  ninth: 9, '9th': 9, nauva: 9, navva: 9, tommidava: 9,
+  tenth: 10, '10th': 10, dasva: 10, daswa: 10, padava: 10,
+  eleventh: 11, '11th': 11, gyarahva: 11,
+  twelfth: 12, '12th': 12, barahva: 12,
 }
 
 const CARDINAL_BAY_MAP: Record<string, number> = {
@@ -166,14 +229,21 @@ const CARDINAL_BAY_MAP: Record<string, number> = {
   three: 3, teen: 3, mudu: 3,
   four: 4, char: 4, chaar: 4, naalugu: 4,
   five: 5, panch: 5, paanch: 5, aidu: 5,
+  six: 6, chhe: 6, che: 6, aaru: 6,
+  seven: 7, saat: 7, sat: 7, edu: 7, eedu: 7,
+  eight: 8, aath: 8, enimidi: 8,
+  nine: 9, nau: 9, tommidi: 9,
+  ten: 10, das: 10, padi: 10,
+  eleven: 11, gyarah: 11,
+  twelve: 12, barah: 12,
 }
 
 const PURE_ORDINAL_PATTERN = Object.keys(PURE_ORDINAL_MAP).join('|')
 const CARDINAL_BAY_PATTERN = Object.keys(CARDINAL_BAY_MAP).join('|')
 
-// Matches ordinals, "last/latest bay", or bay/card numbers 1-5
+// Matches ordinals, "last/latest bay", or bay/card numbers 1-12
 const SELECT_BAY_REGEX = new RegExp(
-  `(?:\\b(${PURE_ORDINAL_PATTERN})(?:\\s+(?:di|ki|ka|bay|card|bike|number|wala|waala|wali|one|no\\.?))?\\b|\\b(${CARDINAL_BAY_PATTERN})\\s+(?:bay|card|bike|number|wala|waala|wali|no\\.?)\\b|\\b(?:bay|card|bike)\\s*(?:number|no\\.?)?\\s*([1-5])\\b|\\b(?:number|no\\.?)\\s*([1-5])\\b)`,
+  `(?:\\b(${PURE_ORDINAL_PATTERN})(?:\\s+(?:di|ki|ka|bay|card|bike|number|wala|waala|wali|one|no\\.?))?\\b|\\b(${CARDINAL_BAY_PATTERN})\\s+(?:bay|card|bike|number|wala|waala|wali|no\\.?)\\b|\\b(?:bay|card|bike)\\s*(?:number|no\\.?)?\\s*(1[0-2]|[1-9])\\b|\\b(?:number|no\\.?)\\s*(1[0-2]|[1-9])\\b)`,
   'i',
 )
 const SELECT_LAST_BAY_REGEX =
@@ -202,7 +272,7 @@ const CREATE_CUE_REGEX =
   /\b(?:naya card|new card|new job|create|banao|bana do|entry karo|open bay)\b/i
 
 const MARK_PAID_REGEX =
-  /(?:^paid[.!?…]*$|(?:\b(?:pe\s+kar\s+diy[ae]|pe\s+kar\s+do|pe\s+kardiya|pay\s+kar\s+diy[ae]|pay\s+kardiye|pay\s+kardiya|pay\s+kar\s+do|paid\s+kar\s+do|paid\s+ho\s+gaya|mark(?:ed)?\s+paid|payment\s+done|payment\s+received|payment\s+ho\s+gaya|payment\s+(?:aythu|aaythu)|settled|cleared|cash\s+received|upi\s+done|gpay\s+done|gpay\s+se(?:\s+bhej\s+diya|\s+kiya)?|phonepe\s+(?:done|se|chesadu|chesaadu|aythu)|paytm\s+(?:done|se)|paise\s+bhej\s+diye|paisa\s+bhej\s+diya|bhej\s+diye|paisa\s+aa\s+gaya|paise\s+aa\s+gaye|paise\s+mil\s+gaye|paise\s+de\s+diye|paisa\s+de\s+diya|hisab\s+clear|hisaab\s+clear|bill\s+paid|bill\s+clear|bill\s+band(?:\s+karo|\s+kar\s+do)?|bill\s+close(?:\s+madu|\s+maadu)?|bill\s+(?:aythu|aaythu)|bill\s+zala|kaasu\s+kuduthutan|duddu\s+(?:kotru|kottaru)|paisa\s+aaya|dabbulu\s+ichadu|dabbulu\s+ichaadu|paisalu\s+ichadu|dabbulu\s+vachayi|dabbulu\s+vachaayi|pay\s+chesadu|pay\s+chesaadu|payment\s+aipoyindi|payment\s+ayipoyindi|bill\s+kattesadu|bill\s+kattesaadu|bill\s+kattaru)\b|పేమెంట్\s*అయిపోయింది|డబ్బులు\s*ఇచ్చాడు|పేమెంట్\s*అయ్యింది|బిల్\s*కట్టేశాడు|बिल\s*बंद(?:\s*करो)?|पैसे\s*भेज\s*दिए|पैसा\s*मिल\s*गया))/i
+  /(?:^paid[.!?…]*$|(?:\b(?:pe\s+kar\s+diy[ae]|pe\s+kar\s+do|pe\s+kardiya|pay\s+kar\s+diy[ae]|pay\s+kardiye|pay\s+kardiya|pay\s+kar\s+do|paid\s+kar\s+do|paid\s+ho\s+gaya|mark(?:ed)?\s+paid|payment\s+done|payment\s+received|payment\s+ho\s+gaya|payment\s+(?:aythu|aaythu)|settled|cleared|cash\s+received|upi\s+done|gpay\s+done|gpay\s+se(?:\s+bhej\s+diya|\s+kiya)?|phonepe\s+(?:done|se|chesadu|chesaadu|aythu)|paytm\s+(?:done|se)|paise\s+bhej\s+diye|paisa\s+bhej\s+diya|bhej\s+diye|paisa\s+aa\s+gaya|paise\s+aa\s+gaye|paise\s+mil\s+gaye|paise\s+de\s+diye|paisa\s+de\s+diya|hisab\s+clear|hisaab\s+clear|bill\s+paid|bill\s+clear|bill\s+band(?:\s+karo|\s+kar\s+do)?|bill\s+close(?:\s+madu|\s+maadu|\s+karo)?|close\s+(?:the\s+)?bill(?:\s+madu|\s+karo)?|bill\s+(?:aythu|aaythu|weight\s+loss)|bill\s+zala|kaasu\s+kuduthutan|duddu\s+(?:kotru|kottaru)|paisa\s+aaya|dabbulu\s+ichadu|dabbulu\s+ichaadu|paisalu\s+ichadu|dabbulu\s+vachayi|dabbulu\s+vachaayi|pay\s+chesadu|pay\s+chesaadu|payment\s+aipoyindi|payment\s+ayipoyindi|bill\s+kattesadu|bill\s+kattesaadu|bill\s+kattaru)\b|పేమెంట్\s*అయిపోయింది|డబ్బులు\s*ఇచ్చాడు|పేమెంట్\s*అయ్యింది|బిల్\s*కట్టేశాడు|बिल\s*बंद(?:\s*करो)?|पैसे\s*भेज\s*दिए|पैसा\s*मिल\s*गया))/i
 
 const APPROVE_ESTIMATE_REGEX =
   /(?:\b(?:approve|approved|confirm|confirmed|customer\s+agreed|customer\s+said\s+yes|customer\s+approved|ok\s+bol\s+diya|ok\s+bola|ok\s+kar\s+diya|phone\s+pe\s+ok(?:\s+bola)?|haan\s+bol\s+diya|manzoor|theek\s+hai|thik\s+hai|kaam\s+shuru(?:\s+kar\s+do)?|shuru\s+kar\s+do|start\s+work|go\s+ahead|chalu\s+karo|pani\s+start\s+cheyyi|sare\s+chesey|kelsa\s+start\s+madu|start\s+madu|sari|approve\s+chesadu|approve\s+chesaadu|ok\s+cheppadu|ok\s+cheppaadu)\b|సరే\s*చెప్పాడు|అప్రూవ్)/i
@@ -210,15 +280,57 @@ const APPROVE_ESTIMATE_REGEX =
 const SEND_ESTIMATE_REGEX =
   /(?:\b(?:send\s+estimate|customer\s+ko\s+bhejo|whatsapp\s+bhejo|estimate\s+bhejo|whatsapp\s+estimate|estimate\s+send|bill\s+bhejo|whatsapp\s+pampu|bill\s+pampu|estimate\s+pampu)\b|వాట్సాప్\s*పంపు|బిల్\s*పంపు)/i
 
+const WORKSHOP_REPAIR_NOUN_REGEX =
+  /\b(?:welding|weld|straighten|bend|repair|stitch(?:ing)?|paint|polish|wash|bracket|holder|cover|guard|stand|light|lamp|lock|key|switch|nut|bolt|pipe|tube|rubber|glass|panel|fender|mudguard|seat|tank|rim|spoke|piston|silencer|exhaust|footrest|lever|mount|clamp|relay|fuse|motor|coil|bearing|seal|gasket|grip|brake|oil|clutch|plug|filter|chain|shoe|pad|bulb|horn|battery|tyre|tire|tube|mirror|shocker|wire|cable)\b/i
+
+const UNDO_REGEX =
+  /\b(?:undo(?:\s+karo|\s+cheyyi|\s+madu)?|wapas\s+lo|pichla\s+hatao|cancel\s+last|mundu\s+di\s+teeseyi|last\s+hatao)\b/i
+
+const READ_DAILY_KHATA_REGEX =
+  /\b(?:aaj\s+ka\s+hisab(?:\s+batao)?|today\s+summary|kitni\s+kamai\s+hui|kamai\s+batao|dashboard\s+summary|daily\s+khata|aaj\s+ki\s+kamai)\b/i
+
+const READ_ACTIVE_BILL_REGEX =
+  /\b(?:total\s+kitna\s+hua|kitna\s+hua|bill\s+batao|amount\s+batao|total\s+batao|kitna\s+bill)\b/i
+
+function stripTrailingSubmitNoise(raw: string): string {
+  let current = raw.trim()
+  if (!current) return ''
+  for (let i = 0; i < 4; i++) {
+    if (
+      /\b(?:laga\s*do|laga|karo|kardo|kar\s*do|add\s*karo|rakho|cheyyi|madu|maadu|haaku|bhejo|kholo|band\s*karo|close\s*madu|badlo|badal\s*do|hatao|hata\s*do|nikal\s*do|dikhao|pettu|veyyi|set\s*karo)\s+10[.!?…]*$/i.test(
+        current,
+      )
+    ) {
+      current = current.replace(/\s+10[.!?…]*$/, '').trim()
+      continue
+    }
+    if (
+      /\b(?:whatsapp|estimate|ko)\s+bhejo[.!?…]*$/i.test(current) ||
+      /\bestimate\s+send[.!?…]*$/i.test(current)
+    ) {
+      break
+    }
+    const wordMatch = current.match(
+      /(?:(?:\s+|[,;]+\s*|\s+and\s+)(?:ok\s+done|done|dhan|dan|than|don|ten|bas|bus|over|send|save|finish|ho\s+gaya)|(?:^|\s)(?:डन|बस|सेव|हो\s+गया|డన్|బస్|అయిపోయింది))[.!?…।]*$/iu,
+    )
+    if (wordMatch) {
+      current = current
+        .slice(0, current.length - wordMatch[0].length)
+        .replace(/[\s,]+$/, '')
+        .trim()
+      continue
+    }
+    break
+  }
+  return current
+}
+
 function hasCardFlagSignal(text: string): boolean {
-  const hasPriceCue = /₹|\b(?:rs\.?|rupees?|rupaye)\b|\d+/i.test(text)
   const hasHardwareNoun =
-    /\b(?:change|replace|bracket|part|nut|bolt|wire|cable|brake|oil|clutch|plug|filter|chain|shoe|pad|bulb|horn|battery|tyre|tire|tube|mirror|relay|gasket|shocker|bearing|grip|welding|seat)\b/i.test(
-      text,
-    ) ||
+    WORKSHOP_REPAIR_NOUN_REGEX.test(text) ||
     /(?:ఆయిల్|బ్రేక్|క్లచ్|ప్లగ్|చైన్|బ్యాటరీ|పంక్చర్)/.test(text) ||
     /(?:हॉर्न|मिरर|आईना|शीशा|बैटरी|स्पार्क|क्लच|ब्रेक|ऑयल|चेन|फिल्टर|बल्ब|पंचर)/.test(text)
-  return hasPriceCue || hasHardwareNoun
+  return hasHardwareNoun
 }
 
 function extractFullPlate(text: string): string | null {
@@ -278,11 +390,11 @@ function cleanCustomName(raw: string): string {
 
 function extractCustomerName(text: string): string | null {
   const match = text.match(
-    /(?:\b(?:customer(?:\s+ka)?\s+naam|customer\s+name|naam|name|peru|hesaru)\b(?:\s+(?:is|hai|rakho|set\s+karo|karo|pettu|madu|idi))?\s*[:=-]?\s*)([A-Za-z][A-Za-z\s]{1,28}?)(?=\s*(?:\b(?:rakho|set\s+karo|karo|pettu|madu|hai|is)\b|[,.!?]|$))/i,
+    /(?:\b(?:customer(?:\s+(?:ka|ki|ke))?\s+(?:naam|name)|naam|name|peru|hesaru)\b(?:\s+(?:is|hai|rakho|set\s+karo|karo|pettu|madu|idi))?\s*[:=-]?\s*)([A-Za-z][A-Za-z\s]{1,36}?)(?=\s*(?:\b(?:rakho|set\s+karo|karo|pettu|madu|hai|is|dhan|dan|done|ko|ka|ki|ke)\b|[,.!?]|$))/i,
   )
   if (!match?.[1]) return null
   const cleaned = match[1]
-    .replace(/\b(?:is|hai|rakho|set|karo|pettu|madu|customer)\b/gi, ' ')
+    .replace(/\b(?:is|hai|rakho|set|karo|pettu|madu|customer|dhan|dan|done|ten|than|ko|ka|ki|ke|10)\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   if (cleaned.length < 2) return null
@@ -327,7 +439,7 @@ function extractDeadline(text: string): string | null {
 
 function extractCustomerPhone(text: string): string | null {
   const withCue = text.match(
-    /(?:customer|phone|mobile|whatsapp|contact|number|nambar|no\.?|నెంబర్)\s*(?:is|hai|:|-|=)?\s*(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5}|[6-9]\d{9})/i,
+    /(?:customer|phone|mobile|whatsapp|contact|number|nambar|no\.?|నెంబర్)\s*(?:is|hai|pe|par|ko|ki|:|-|=)?\s*(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5}|[6-9]\d{9})/i,
   )
   const standalone = text.match(/(?:^|\s)(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5}|[6-9]\d{9})(?:\s|$)/)
   const raw = withCue?.[1] ?? standalone?.[1]
@@ -346,11 +458,13 @@ export function parseVoiceCommand(
       ? { defaultLabourRate: optionsOrLabourRate }
       : optionsOrLabourRate
   const defaultLabourRate = options.defaultLabourRate ?? 350
+  const defaultRtoPrefix = options.defaultRtoPrefix?.trim() || 'TS 09'
   const liveStock = options.liveStock
+  const activePlates = options.activePlates ?? []
   const activeItemNames = options.activeItemNames ?? []
   const activeCustomerNames = options.activeCustomerNames ?? []
 
-  const trimmed = rawText.trim()
+  const trimmed = stripTrailingSubmitNoise(rawText)
   if (!trimmed || trimmed.length < 3) {
     return {
       intent: 'UNCERTAIN_INPUT',
@@ -368,7 +482,11 @@ export function parseVoiceCommand(
   const normalized = normalizeHinglishNumbers(trimmed)
   const fullPlate = extractFullPlate(trimmed)
   const fourDigits = extractFourDigits(trimmed)
-  const targetPlate = fullPlate ?? (fourDigits ? undefined : activePlate)
+  const matchedActivePlate = (() => {
+    const query = (fullPlate ?? fourDigits)?.replace(/\s+/g, '').toLowerCase()
+    if (!query) return undefined
+    return activePlates.find((p) => p.replace(/\s+/g, '').toLowerCase().includes(query))
+  })()
   const matchedParts = findCatalogParts(trimmed, liveStock)
   const vehicle = detectVehicleModel(trimmed)
   const shouldFlagOnCard = hasCardFlagSignal(trimmed)
@@ -378,18 +496,106 @@ export function parseVoiceCommand(
       new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(trimmed),
     )
   })
+  const explicitPlateQuery = matchedActivePlate ?? fullPlate
+  const hasExplicitNonPlateTarget = Boolean(
+    !explicitPlateQuery && !fourDigits && (matchedCustomer || vehicle),
+  )
+  const targetPlate =
+    explicitPlateQuery ?? (fourDigits || hasExplicitNonPlateTarget ? undefined : activePlate)
+  const universalTargets = {
+    ...(targetPlate ? { targetPlate } : {}),
+    ...(matchedCustomer ? { targetCustomer: matchedCustomer } : {}),
+    ...(vehicle ? { targetModel: vehicle.model } : {}),
+  }
+
+  // 0-undo & 0-summary & 0-ui-actions
+  if (UNDO_REGEX.test(normalized) && !CREATE_CUE_REGEX.test(normalized)) {
+    return {
+      intent: 'UNDO_LAST',
+      confidence: 'high',
+      spokenReply: 'Last change undone.',
+      summary: 'Undo last action',
+    }
+  }
+
+  if (READ_DAILY_KHATA_REGEX.test(normalized)) {
+    return {
+      intent: 'READ_SUMMARY',
+      scope: 'DAILY_KHATA',
+      ...universalTargets,
+      confidence: 'high',
+      spokenReply: 'Reading today summary.',
+      summary: 'Read daily khata summary',
+    }
+  }
+
+  if (READ_ACTIVE_BILL_REGEX.test(normalized) && matchedParts.length === 0) {
+    return {
+      intent: 'READ_SUMMARY',
+      scope: 'ACTIVE_BILL',
+      ...universalTargets,
+      confidence: 'high',
+      spokenReply: 'Reading active bay total.',
+      summary: 'Read active bay total',
+    }
+  }
+
+  if (
+    !MARK_PAID_REGEX.test(normalized) &&
+    !CREATE_CUE_REGEX.test(normalized) &&
+    matchedParts.length === 0
+  ) {
+    if (/\b(?:next\s+bay|agla\s+(?:bike|bay|card)|next\s+bike|agla)\b/i.test(normalized)) {
+      return {
+        intent: 'VOICE_UI_ACTION',
+        uiAction: 'NEXT_BAY',
+        confidence: 'high',
+        spokenReply: 'Opening next bay.',
+        summary: 'Next bay',
+      }
+    }
+    if (/\b(?:previous\s+bay|prev\s+bay|pichla\s+(?:bike|bay|card)|previous\s+bike)\b/i.test(normalized)) {
+      return {
+        intent: 'VOICE_UI_ACTION',
+        uiAction: 'PREV_BAY',
+        confidence: 'high',
+        spokenReply: 'Opening previous bay.',
+        summary: 'Previous bay',
+      }
+    }
+    if (/\b(?:qr\s+dikhao|qr\s+kholo|qr\s+torisu|scanner\s+kholo|open\s+pay|zoom\s+pay|show\s+qr|upi\s+qr\s+dikhao|scanner\s+dikhao)\b/i.test(normalized)) {
+      return {
+        intent: 'VOICE_UI_ACTION',
+        uiAction: 'OPEN_PAY',
+        confidence: 'high',
+        spokenReply: 'Opening UPI QR payment view.',
+        summary: 'Open QR Pay modal',
+      }
+    }
+    if (/^(?:back\s+jao|go\s+back|back|close(?:\s+(?:karo|it|modal|dialog))?|band\s+karo|wapas\s+jao)[.!?\s]*$/i.test(trimmed)) {
+      return {
+        intent: 'VOICE_UI_ACTION',
+        uiAction: 'CLOSE_MODAL',
+        confidence: 'high',
+        spokenReply: 'Returning to Workshop Floor.',
+        summary: 'Close modal / back to floor',
+      }
+    }
+  }
 
   // 0. Customer phone assignment (must come BEFORE absurdNumberMatch guard!)
   const customerPhone = extractCustomerPhone(trimmed)
   if (customerPhone) {
-    const plateRef = fullPlate ?? fourDigits ?? activePlate
+    const plateRef = targetPlate ?? fourDigits ?? undefined
     return {
       intent: 'SET_CUSTOMER_PHONE',
       phone: customerPhone,
       plate: plateRef,
+      ...universalTargets,
+      ...(plateRef ? { targetPlate: plateRef } : {}),
       confidence: 'high',
       spokenReply: `Customer number ${customerPhone} save kar diya${plateRef ? ` ${plateRef} par` : ''}.`,
-      summary: `Customer phone ${customerPhone}${plateRef ? ` · ${plateRef}` : ''}`,
+      summary: `Customer phone ${customerPhone}${matchedCustomer ? ` · ${matchedCustomer}` : plateRef ? ` · ${plateRef}` : ''}`,
     }
   }
 
@@ -470,6 +676,7 @@ export function parseVoiceCommand(
       return {
         intent: 'SELECT_BAY',
         ordinal,
+        bayIndex: ordinal - 1,
         showHistory,
         confidence: 'high',
         spokenReply: `Bay ${ordinal} select kar diya${showHistory ? ' — history dikh rahi hai' : ''}.`,
@@ -494,6 +701,7 @@ export function parseVoiceCommand(
       return {
         intent: 'SELECT_BAY',
         plate: plateRef,
+        targetPlate: plateRef,
         showHistory,
         confidence: 'high',
         spokenReply: `${plateRef} bay ${showHistory ? 'history ke saath ' : ''}open kar diya.`,
@@ -504,6 +712,7 @@ export function parseVoiceCommand(
       return {
         intent: 'SELECT_BAY',
         modelQuery: vehicle.model,
+        targetModel: vehicle.model,
         showHistory,
         confidence: 'high',
         spokenReply: `${vehicle.model} ${showHistory ? 'history dikha raha hoon' : 'bay open kar diya'}.`,
@@ -514,6 +723,7 @@ export function parseVoiceCommand(
       return {
         intent: 'SELECT_BAY',
         customerQuery: matchedCustomer,
+        targetCustomer: matchedCustomer,
         showHistory,
         confidence: 'high',
         spokenReply: `${matchedCustomer} ki bike ${showHistory ? 'history ke saath ' : ''}open kar di.`,
@@ -525,11 +735,13 @@ export function parseVoiceCommand(
   // 0d. Customer name or delivery deadline assignment
   const customerNameCandidate = extractCustomerName(trimmed)
   if (customerNameCandidate && matchedParts.length === 0 && !MARK_PAID_REGEX.test(normalized)) {
-    const plateRef = fullPlate ?? fourDigits ?? activePlate
+    const plateRef = targetPlate ?? fourDigits ?? undefined
     return {
       intent: 'SET_CUSTOMER_NAME',
       customerName: customerNameCandidate,
       plate: plateRef,
+      ...universalTargets,
+      ...(plateRef ? { targetPlate: plateRef } : {}),
       confidence: 'high',
       spokenReply: `Customer naam ${customerNameCandidate} update kar diya.`,
       summary: `Customer: ${customerNameCandidate}${plateRef ? ` · ${plateRef}` : ''}`,
@@ -545,11 +757,13 @@ export function parseVoiceCommand(
       normalized,
     )
   ) {
-    const plateRef = fullPlate ?? fourDigits ?? activePlate
+    const plateRef = targetPlate ?? fourDigits ?? undefined
     return {
       intent: 'SET_DEADLINE',
       deadline: deadlineCandidate,
       plate: plateRef,
+      ...universalTargets,
+      ...(plateRef ? { targetPlate: plateRef } : {}),
       confidence: 'high',
       spokenReply: `Delivery deadline ${deadlineCandidate} set kar diya.`,
       summary: `Deadline: ${deadlineCandidate}${plateRef ? ` · ${plateRef}` : ''}`,
@@ -605,7 +819,7 @@ export function parseVoiceCommand(
   // 2. Workflow actions (Mark Paid / Approve Estimate / Send Estimate)
   const explicitWorkflowTarget = Boolean(fullPlate || fourDigits || vehicle || matchedCustomer)
   if (MARK_PAID_REGEX.test(normalized)) {
-    const plateRef = fullPlate ?? fourDigits ?? activePlate
+    const plateRef = targetPlate ?? fourDigits ?? undefined
     return {
       intent: 'WORKFLOW_ACTION',
       action: 'MARK_PAID',
@@ -613,6 +827,8 @@ export function parseVoiceCommand(
       modelQuery: vehicle?.model,
       customerQuery: matchedCustomer,
       explicitTarget: explicitWorkflowTarget,
+      ...universalTargets,
+      ...(plateRef ? { targetPlate: plateRef } : {}),
       confidence: 'high',
       spokenReply: `Payment mark ho gaya${plateRef ? ` ${plateRef} ke liye` : ''}.`,
       summary: `Payment settled${matchedCustomer ? ` · ${matchedCustomer}` : plateRef ? ` · ${plateRef}` : ''}`,
@@ -627,7 +843,7 @@ export function parseVoiceCommand(
         normalized,
       ))
   ) {
-    const plateRef = fullPlate ?? fourDigits ?? activePlate
+    const plateRef = targetPlate ?? fourDigits ?? undefined
     return {
       intent: 'WORKFLOW_ACTION',
       action: 'APPROVE_ESTIMATE',
@@ -635,6 +851,8 @@ export function parseVoiceCommand(
       modelQuery: vehicle?.model,
       customerQuery: matchedCustomer,
       explicitTarget: explicitWorkflowTarget,
+      ...universalTargets,
+      ...(plateRef ? { targetPlate: plateRef } : {}),
       confidence: 'high',
       spokenReply: `Estimate approve ho gaya${plateRef ? ` ${plateRef} ke liye` : ''}. UPI bill ready hai.`,
       summary: `Estimate approved${matchedCustomer ? ` · ${matchedCustomer}` : plateRef ? ` · ${plateRef}` : ''}`,
@@ -642,7 +860,7 @@ export function parseVoiceCommand(
   }
 
   if (SEND_ESTIMATE_REGEX.test(normalized)) {
-    const plateRef = fullPlate ?? fourDigits ?? activePlate
+    const plateRef = targetPlate ?? fourDigits ?? undefined
     return {
       intent: 'WORKFLOW_ACTION',
       action: 'SEND_ESTIMATE',
@@ -650,6 +868,8 @@ export function parseVoiceCommand(
       modelQuery: vehicle?.model,
       customerQuery: matchedCustomer,
       explicitTarget: explicitWorkflowTarget,
+      ...universalTargets,
+      ...(plateRef ? { targetPlate: plateRef } : {}),
       confidence: 'high',
       spokenReply: `WhatsApp estimate bhej diya${plateRef ? ` ${plateRef} customer ko` : ''}.`,
       summary: `WhatsApp estimate sent${plateRef ? ` · ${plateRef}` : ''}`,
@@ -658,10 +878,11 @@ export function parseVoiceCommand(
 
   // 3. Garage Memory / Recall History
   if (RECALL_HISTORY_REGEX.test(normalized)) {
-    const plateQuery = fullPlate ?? fourDigits ?? activePlate
+    const plateQuery = targetPlate ?? fourDigits ?? undefined
     return {
       intent: 'RECALL_HISTORY',
       plateQuery,
+      ...universalTargets,
       confidence: 'high',
       spokenReply: `Garage memory khol raha hoon${plateQuery ? ` ${plateQuery} ke liye` : ''}.`,
       summary: `Recalled history${plateQuery ? ` · ${plateQuery}` : ''}`,
@@ -727,6 +948,7 @@ export function parseVoiceCommand(
         modelQuery: vehicle?.model,
         customerQuery: matchedCustomer,
         explicitTarget: explicitWorkflowTarget,
+        ...universalTargets,
         confidence: matchedParts.length > 0 || matchingActiveItem ? 'high' : 'medium',
         spokenReply: `${resolvedTarget} job card se hata diya.`,
         summary: `Removed ${resolvedTarget}${targetPlate ? ` · ${targetPlate}` : ''}`,
@@ -793,6 +1015,7 @@ export function parseVoiceCommand(
         newPrice,
         targetHint,
         plate: targetPlate,
+        ...universalTargets,
         confidence: 'high',
         spokenReply: `${targetHint ?? 'Rate'} ₹${newPrice} par update kar diya.`,
         summary: `${targetHint ?? 'Price'} ${oldPrice ? `₹${oldPrice} → ` : ''}₹${newPrice}`,
@@ -800,12 +1023,15 @@ export function parseVoiceCommand(
     }
   }
 
-  // 6. Create Job Card (full Indian plate OR 4-digit plate + vehicle/parts OR explicit create cue + vehicle)
+  // 6. Create Job Card (skip if the plate already belongs to an active open bay without explicit create cue)
   const hasExplicitCreate = CREATE_CUE_REGEX.test(normalized)
   const hasPlateAndContext = Boolean(fullPlate || (fourDigits && (vehicle || matchedParts.length > 0)))
-  if (hasPlateAndContext || (hasExplicitCreate && (vehicle || matchedParts.length > 0))) {
+  if (
+    (!matchedActivePlate || hasExplicitCreate) &&
+    (hasPlateAndContext || (hasExplicitCreate && (vehicle || matchedParts.length > 0)))
+  ) {
     const plate =
-      fullPlate ?? (fourDigits ? `TS 09 ${fourDigits}` : 'TS 09 8877')
+      fullPlate ?? (fourDigits ? `${defaultRtoPrefix} ${fourDigits}` : `${defaultRtoPrefix} 8877`)
     const detectedVehicle = vehicle ?? { model: 'Two-Wheeler (General)', color: 'orange' as const }
 
     const items: ParsedLineItem[] = (() => {
@@ -890,6 +1116,7 @@ export function parseVoiceCommand(
       intent: 'ORDER_PARTS',
       parts,
       plate: targetPlate,
+      ...universalTargets,
       confidence: 'high',
       spokenReply: `${parts.map((p) => p.name).join(', ')} Parts Runner list mein add kar diya.`,
       summary: `Order: ${parts.map((p) => `${p.name} ₹${p.price}`).join(', ')}`,
@@ -945,27 +1172,23 @@ export function parseVoiceCommand(
       intent: 'ADD_ITEM',
       items,
       plate: targetPlate,
+      ...universalTargets,
       confidence: 'high',
       spokenReply: `${items.map((i) => `${i.name} ₹${i.price}`).join(', ')} add kar diya${items.some((i) => i.needsApproval) ? ', customer approval chahiye' : ''}.`,
       summary: items.map((i) => `${i.name} ₹${i.price}`).join(', '),
     }
   }
 
-  // Fallback custom add if user speaks an uncataloged repair + explicit price (with verb OR >= 2 descriptive words)
+  // Fallback custom add ONLY when BOTH an explicit price AND a genuine workshop/repair noun are present
   const customPrice = extractSpokenPrice(trimmed)
   const customName = cleanCustomName(trimmed)
-  const hasCustomAddVerb =
-    /(?:\b(?:add|add\s+cheyyi|put|include|install|replace|change|need|needs|broken|damaged|worn|new|daal\s+do|daal|dal|laga\s+do|laga|badal\s+do|badal|badalna|badlisu|kar\s+do|karo|madu|maadu|haaku|haku|chahiye|khatam|toot\s+gaya|jal\s+gaya|kharab|taka|lava|podu|maathu|veyyi|veseyi|cheyyi|pettu|petteseyi|marchali|marchu|marcheyi|kavali|poyindi|lagao|daalo|jodo|extra)\b|వెయ్యి|వేయండి|మార్చాలి)/i.test(
-      normalized,
-    )
-  const customWordCount = customName ? customName.split(/\s+/).filter(Boolean).length : 0
   if (
+    WORKSHOP_REPAIR_NOUN_REGEX.test(normalized) &&
     customPrice !== null &&
     customPrice >= 20 &&
     customPrice <= 15000 &&
     customName.length >= 3 &&
-    !NOISE_MARKER_REGEX.test(trimmed) &&
-    (hasCustomAddVerb || customWordCount >= 2)
+    !NOISE_MARKER_REGEX.test(trimmed)
   ) {
     const formattedName = customName.charAt(0).toUpperCase() + customName.slice(1)
     const needsApproval = APPROVAL_ADDON_REGEX.test(normalized) || customPrice >= 500
@@ -982,6 +1205,7 @@ export function parseVoiceCommand(
         },
       ],
       plate: targetPlate,
+      ...universalTargets,
       confidence: 'medium',
       spokenReply: `${formattedName} ₹${customPrice} add kar diya.`,
       summary: `${formattedName} ₹${customPrice}`,
@@ -1002,4 +1226,124 @@ export function parseVoiceCommand(
     spokenReply: 'Didn’t catch a garage command — say a bike, part, price, or tab name',
     summary: `“${trimmed}” · Unrecognized command`,
   }
+}
+
+const COMPOUND_SPLIT_REGEX =
+  /(?:\s+(?:aur|and|then|phir|fir|tarvata|taruvata|matte)\s+|\s*[;,]\s*)/i
+
+function extractResultTargets(cmd: ParsedVoiceResult): {
+  plate?: string
+  customer?: string
+  model?: string
+} {
+  const plate =
+    'targetPlate' in cmd && cmd.targetPlate
+      ? cmd.targetPlate
+      : 'plate' in cmd && cmd.plate
+        ? cmd.plate
+        : undefined
+  const customer =
+    'targetCustomer' in cmd && cmd.targetCustomer
+      ? cmd.targetCustomer
+      : 'customerQuery' in cmd && cmd.customerQuery
+        ? cmd.customerQuery
+        : undefined
+  const model =
+    'targetModel' in cmd && cmd.targetModel
+      ? cmd.targetModel
+      : 'modelQuery' in cmd && cmd.modelQuery
+        ? cmd.modelQuery
+        : undefined
+  return { plate, customer, model }
+}
+
+/**
+ * Splits compound multi-intent Hinglish/English/Telugu/Kannada utterances into sequential actions
+ * while keeping multi-part lists ("engine oil aur brake pad add karo") intact as a single command.
+ */
+export function parseVoiceCommands(
+  rawText: string,
+  activePlateOrOptions?: string | ParseVoiceOptions,
+  optionsMaybe: number | ParseVoiceOptions = 350,
+): ParsedVoiceResult[] {
+  const activePlate =
+    typeof activePlateOrOptions === 'string' ? activePlateOrOptions : undefined
+  const resolvedOptions: number | ParseVoiceOptions =
+    typeof activePlateOrOptions === 'object' && activePlateOrOptions !== null
+      ? activePlateOrOptions
+      : optionsMaybe
+
+  const cleaned = stripTrailingSubmitNoise(rawText)
+  if (!cleaned) {
+    return [parseVoiceCommand(rawText, activePlate, resolvedOptions)]
+  }
+
+  const rawClauses = cleaned
+    .split(COMPOUND_SPLIT_REGEX)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 3)
+
+  if (rawClauses.length < 2) {
+    return [parseVoiceCommand(cleaned, activePlate, resolvedOptions)]
+  }
+
+  let carriedPlate = activePlate
+  let carriedCustomer: string | undefined
+  let carriedModel: string | undefined
+  const clauseResults: ParsedVoiceResult[] = []
+
+  for (const clause of rawClauses) {
+    const parsed = parseVoiceCommand(clause, carriedPlate, resolvedOptions)
+    if (parsed.intent === 'UNCERTAIN_INPUT') {
+      return [parseVoiceCommand(cleaned, activePlate, resolvedOptions)]
+    }
+
+    const targets = extractResultTargets(parsed)
+    const enriched: ParsedVoiceResult = { ...parsed }
+    if (!targets.plate && carriedPlate && 'plate' in enriched) {
+      ;(enriched as { plate?: string }).plate = carriedPlate
+    }
+    if (!targets.plate && carriedPlate && 'targetPlate' in enriched) {
+      ;(enriched as { targetPlate?: string }).targetPlate = carriedPlate
+    }
+    if (!targets.customer && carriedCustomer && 'targetCustomer' in enriched) {
+      ;(enriched as { targetCustomer?: string }).targetCustomer = carriedCustomer
+    }
+    if (!targets.model && carriedModel && 'targetModel' in enriched) {
+      ;(enriched as { targetModel?: string }).targetModel = carriedModel
+    }
+
+    if (targets.plate) carriedPlate = targets.plate
+    if (targets.customer) carriedCustomer = targets.customer
+    if (targets.model) carriedModel = targets.model
+
+    clauseResults.push(enriched)
+  }
+
+  // Keep part lists ("engine oil aur brake pad add karo") as a single ADD_ITEM / ORDER_PARTS command
+  const firstIntent = clauseResults[0].intent
+  const firstTargetPlate = extractResultTargets(clauseResults[0]).plate
+  const sameAddList =
+    (firstIntent === 'ADD_ITEM' || firstIntent === 'ORDER_PARTS') &&
+    clauseResults.every(
+      (c) =>
+        c.intent === firstIntent &&
+        extractResultTargets(c).plate === firstTargetPlate,
+    )
+  if (sameAddList) {
+    return [parseVoiceCommand(cleaned, activePlate, resolvedOptions)]
+  }
+
+  // Keep "Splendor ki oil marchi chain tight cheyyi, labour 300 pettu" as one unified ADD_ITEM
+  if (
+    clauseResults.length === 2 &&
+    clauseResults[0].intent === 'ADD_ITEM' &&
+    clauseResults[1].intent === 'UPDATE_PRICE' &&
+    clauseResults[1].oldPrice === undefined &&
+    clauseResults[1].targetHint === 'labour'
+  ) {
+    return [parseVoiceCommand(cleaned, activePlate, resolvedOptions)]
+  }
+
+  return clauseResults
 }

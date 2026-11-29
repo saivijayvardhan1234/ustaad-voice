@@ -628,6 +628,39 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'fuse',
     ],
   },
+  {
+    id: 'mobile-holder',
+    name: 'Mobile Holder',
+    defaultPrice: 350,
+    category: 'part',
+    detail: 'Handlebar mobile mount',
+    aliases: ['mobile holder', 'phone holder', 'phone stand', 'mobile stand', 'mobile mount'],
+  },
+  {
+    id: 'seat-cover',
+    name: 'Seat Cover',
+    defaultPrice: 250,
+    category: 'part',
+    detail: 'Waterproof seat cover & fitment',
+    aliases: ['seat cover stitching', 'seat stitching', 'seat cover'],
+  },
+  {
+    id: 'leg-guard',
+    name: 'Leg Guard / Crash Guard',
+    defaultPrice: 650,
+    category: 'part',
+    detail: 'Steel crash guard · 1 set',
+    aliases: ['crash guard', 'leg guard', 'safety guard', 'engine guard', 'bumper'],
+    commonStockOrder: true,
+  },
+  {
+    id: 'water-wash-polish',
+    name: 'Water Wash & Polish',
+    defaultPrice: 150,
+    category: 'labour',
+    detail: 'Foam wash, chain dry & polish',
+    aliases: ['water wash', 'bike wash', 'foam wash', 'washing', 'polish'],
+  },
 ]
 
 const VEHICLE_PATTERNS: Array<{
@@ -818,11 +851,13 @@ const FUZZY_STOP_WORDS = new Set([
   'badla', 'badlo', 'badal', 'badalna', 'lagao', 'daalo', 'pettu', 'petteseyi', 'veseyi', 'marchu', 'marchali', 'marcheyi',
   'cheyyi', 'kholo', 'batao', 'dikhao', 'choodu', 'chudu', 'chupinchu', 'history', 'memory', 'record', 'khata',
   'customer', 'number', 'phone', 'mobile', 'whatsapp', 'approve', 'approved', 'confirm', 'payment', 'settled',
-  'cleared', 'received', 'rupees', 'rupaye', 'rupayalu', 'dabbulu', 'paisalu', 'hazaar', 'vandalu', 'pichli',
+  'cleared', 'received', 'rupees', 'rupaye', 'rupayalu', 'dabbulu', 'paisalu', 'hazaar', 'vandalu', 'pichli', 'pichla',
   'previous', 'khatam', 'kharab', 'kharaab', 'broken', 'damaged', 'taka', 'lava', 'podu', 'maathu', 'kavali',
   'poyindi', 'chahiye', 'needed', 'replace', 'change', 'install', 'include', 'mechanic', 'workshop', 'admin',
   'nikal', 'galti', 'karwana', 'padega', 'maadu', 'haaku', 'badlisu', 'torisu', 'kotru', 'aythu', 'hesaru',
   'sanje', 'rakho', 'bhejo', 'ghante', 'shaam', 'subah', 'evening', 'morning', 'ready', 'deadline', 'duddu',
+  'coffee', 'paani', 'khana', 'lekar', 'leke', 'aaja', 'bhai', 'hello', 'weight', 'close', 'raha', 'usko',
+  'theek', 'shuru', 'hisab', 'kitna', 'total', 'wapas', 'summary', 'scanner', 'agla', 'pehle', 'chahiye',
 ])
 
 function normalizePhonetic(word: string): string {
@@ -888,7 +923,7 @@ export function findCatalogParts(
 
   const liveById = new Map<string, LiveStockPartEntry>()
   const knownIds = new Set(PARTS_CATALOG.map((p) => p.id))
-  const effectiveCatalog: Array<{ part: CatalogPart; stockOut: boolean }> = []
+  const effectiveCatalog: Array<{ part: CatalogPart; stockOut: boolean; isCustom: boolean }> = []
 
   if (liveStock && liveStock.length > 0) {
     for (const entry of liveStock) {
@@ -905,9 +940,9 @@ export function findCatalogParts(
     if (liveMatch) {
       const mergedAliases = Array.from(
         new Set([
-          ...basePart.aliases,
-          liveMatch.name.toLowerCase(),
+          liveMatch.name.trim().toLowerCase(),
           ...(liveMatch.aliases ?? []).map((a) => a.trim().toLowerCase()).filter(Boolean),
+          ...basePart.aliases,
         ]),
       )
       effectiveCatalog.push({
@@ -918,13 +953,14 @@ export function findCatalogParts(
           aliases: mergedAliases,
         },
         stockOut: !liveMatch.inStock,
+        isCustom: false,
       })
     } else {
-      effectiveCatalog.push({ part: basePart, stockOut: false })
+      effectiveCatalog.push({ part: basePart, stockOut: false, isCustom: false })
     }
   }
 
-  // Append custom user-added stock parts (not in static PARTS_CATALOG)
+  // Append custom user-added stock parts (highest priority match)
   if (liveStock && liveStock.length > 0) {
     for (const custom of liveStock) {
       if (knownIds.has(custom.id)) continue
@@ -949,15 +985,16 @@ export function findCatalogParts(
           commonStockOrder: !custom.inStock,
         },
         stockOut: !custom.inStock,
+        isCustom: true,
       })
     }
   }
 
   const candidates = effectiveCatalog
-    .flatMap(({ part, stockOut }) =>
-      part.aliases.map((alias) => ({ part, alias, stockOut })),
+    .flatMap(({ part, stockOut, isCustom }) =>
+      part.aliases.map((alias) => ({ part, alias: alias.toLowerCase(), stockOut, isCustom })),
     )
-    .sort((a, b) => b.alias.length - a.alias.length)
+    .sort((a, b) => Number(b.isCustom) - Number(a.isCustom) || b.alias.length - a.alias.length)
 
   const consumed = new Array<boolean>(normalized.length).fill(false)
   const matchedPartIds = new Set<string>()
@@ -1013,7 +1050,7 @@ export function findCatalogParts(
   let wordHit: RegExpExecArray | null
   while ((wordHit = wordRegex.exec(normalized)) !== null) {
     const token = wordHit[0]
-    if (FUZZY_STOP_WORDS.has(token)) continue
+    if (token.length < 5 || FUZZY_STOP_WORDS.has(token)) continue
     const start = wordHit.index
     const end = start + token.length
     let overlaps = false

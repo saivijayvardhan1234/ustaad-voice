@@ -6,6 +6,8 @@ export type VoiceLanguage = 'Auto' | 'Hindi' | 'Telugu' | 'English'
 
 export type VoicePhase = 'idle' | 'standby' | 'capturing'
 
+export type VoiceMode = 'wake' | 'direct'
+
 export const VOICE_LANGUAGE_LOCALE: Record<VoiceLanguage, string> = {
   Auto: 'en-IN',
   Hindi: 'hi-IN',
@@ -13,14 +15,18 @@ export const VOICE_LANGUAGE_LOCALE: Record<VoiceLanguage, string> = {
   English: 'en-IN',
 }
 
-const SILENCE_SUBMIT_MS = 4500
+const SILENCE_SUBMIT_MS = 3000
 const EMPTY_CAPTURE_TIMEOUT_MS = 7000
+const VOICE_PREFS_STORAGE_KEY = 'ustaadvoice:voiceprefs:v2'
 
 const WAKE_WORD_REGEX =
-  /(?:\b(?:hey\s+ustaa?d|hello\s+ustaa?d|ustaa?d\s*ji|ustaa?d|o+staa?d|boss)\b|उस्ताद\s*जी|उस्ताद|ఉస్తాద్\s*జీ|ఉస్తాద్జి|ఉస్తాద్)/i
+  /(?:\b(?:hey\s+ustaa?dh?|hello\s+ustaa?dh?|ustaa?d\s*ji|ustaa?dh?|ustadji|ustad\s+ji|o+staa?d|usta|us\s+dad|hey\s+boss)\b|उस्ताद\s*जी|उस्ताद|ఉస్తాద్\s*జీ|ఉస్తాద్జి|ఉస్తాద్)/i
 
-const INSTANT_SUBMIT_REGEX =
-  /(?:\s+(?:ok\s+done|done|bas|save|send|bhejo)|(?:^|\s)(?:डन|बस|सेव|हो\s+गया|డన్|బస్|అయిపోయింది))[.!?…।]*$/iu
+const TRAILING_SUBMIT_WORD_REGEX =
+  /(?:(?:\s+|[,;]+\s*|\s+and\s+)(?:ok\s+done|done|dhan|dan|than|don|ten|bas|bus|over|send|save|finish|ho\s+gaya)|(?:^|\s)(?:डन|बस|सेव|हो\s+गया|డన్|బస్|అయిపోయింది))[.!?…।]*$/iu
+
+const TRAILING_ACTION_TEN_REGEX =
+  /\b(?:laga\s*do|laga|karo|kardo|kar\s*do|add\s*karo|rakho|cheyyi|madu|maadu|haaku|bhejo|kholo|band\s*karo|close\s*madu|badlo|badal\s*do|hatao|hata\s*do|nikal\s*do|dikhao|pettu|veyyi|set\s*karo)\s+10[.!?…]*$/iu
 
 const subscribeNoop = () => () => {}
 const getSpeechSupportedSnapshot = () => getSpeechRecognitionCtor() !== null
@@ -73,12 +79,14 @@ interface UseVoiceIOOptions {
   autoArm?: boolean
   onFinalTranscript: (transcript: string) => void
   onWakeWordDetected?: () => void
+  onHydrateLanguage?: (language: VoiceLanguage) => void
 }
 
 export interface UseVoiceIOResult {
   isListening: boolean
   isStandby: boolean
   handsFreeEnabled: boolean
+  voiceMode: VoiceMode
   needsGestureUnlock: boolean
   wakeTriggered: boolean
   voicePhase: VoicePhase
@@ -96,6 +104,7 @@ export interface UseVoiceIOResult {
   rearmMic: () => void
   toggleListening: () => void
   toggleHandsFree: () => void
+  toggleVoiceMode: () => VoiceMode
   speak: (text: string, langOverride?: string) => void
 }
 
@@ -134,7 +143,7 @@ function mapMicError(errorCode: string): { message: string; fatal: boolean } {
       }
     case 'network':
       return {
-        message: 'Browser speech service offline — Wispr Flow & local parser active.',
+        message: 'Browser speech needs internet — dictate with Wispr Flow or click Re-arm Mic',
         fatal: false,
       }
     default:
@@ -183,18 +192,40 @@ function stripTrailingTriggerWord(text: string): {
   triggered: boolean
   cleaned: string
 } {
-  const trimmed = text.trim()
-  if (!trimmed) return { triggered: false, cleaned: '' }
-  if (/\b(?:whatsapp|estimate|ko)\s+bhejo[.!?…]*$/i.test(trimmed)) {
-    return { triggered: false, cleaned: trimmed }
+  let current = text.trim()
+  if (!current) return { triggered: false, cleaned: '' }
+  if (/\b(?:whatsapp|estimate|ko)\s+bhejo[.!?…]*$/i.test(current)) {
+    return { triggered: false, cleaned: current }
   }
-  if (/\bestimate\s+send[.!?…]*$/i.test(trimmed)) {
-    return { triggered: false, cleaned: trimmed }
+  if (/\bestimate\s+send[.!?…]*$/i.test(current)) {
+    return { triggered: false, cleaned: current }
   }
-  const match = trimmed.match(INSTANT_SUBMIT_REGEX)
-  if (!match) return { triggered: false, cleaned: trimmed }
-  const cleaned = trimmed.slice(0, trimmed.length - match[0].length).replace(/[\s,]+$/, '').trim()
-  return { triggered: cleaned.length > 0, cleaned }
+
+  let triggered = false
+  // Strip repeated trailing trigger tokens (e.g. "dhan dhan", "done done", "add karo 10")
+  for (let i = 0; i < 4; i++) {
+    const tenMatch = current.match(TRAILING_ACTION_TEN_REGEX)
+    if (tenMatch) {
+      current = current.replace(/\s+10[.!?…]*$/, '').trim()
+      triggered = true
+      continue
+    }
+    if (/\b(?:whatsapp|estimate|ko)\s+bhejo[.!?…]*$/i.test(current) || /\bestimate\s+send[.!?…]*$/i.test(current)) {
+      break
+    }
+    const wordMatch = current.match(TRAILING_SUBMIT_WORD_REGEX)
+    if (wordMatch) {
+      current = current
+        .slice(0, current.length - wordMatch[0].length)
+        .replace(/[\s,]+$/, '')
+        .trim()
+      triggered = true
+      continue
+    }
+    break
+  }
+
+  return { triggered: triggered && current.length > 0, cleaned: current }
 }
 
 function stripWakePrefix(text: string): { found: boolean; remainder: string } {
@@ -214,9 +245,11 @@ export function useVoiceIO({
   autoArm = true,
   onFinalTranscript,
   onWakeWordDetected,
+  onHydrateLanguage,
 }: UseVoiceIOOptions): UseVoiceIOResult {
   const [voicePhase, setVoicePhase] = useState<VoicePhase>('idle')
   const [handsFreeEnabled, setHandsFreeEnabled] = useState(autoArm)
+  const [voiceMode, setVoiceMode] = useState<VoiceMode>('wake')
   const [needsGestureUnlock, setNeedsGestureUnlock] = useState(autoArm)
   const [wakeTriggered, setWakeTriggered] = useState(false)
   const isSupported = useSyncExternalStore(
@@ -236,12 +269,16 @@ export function useVoiceIO({
   const restartTimeoutRef = useRef<number | null>(null)
   const pendingTargetPhaseRef = useRef<'standby' | 'capturing' | null>(null)
   const rapidEndCountRef = useRef(0)
+  const networkErrorCountRef = useRef(0)
+  const prefsReadyRef = useRef(false)
 
   const phaseRef = useRef<VoicePhase>('idle')
   const handsFreeRef = useRef(autoArm)
+  const voiceModeRef = useRef<VoiceMode>('wake')
   const unlockedRef = useRef(!autoArm)
   const onFinalRef = useRef(onFinalTranscript)
   const onWakeRef = useRef(onWakeWordDetected)
+  const onHydrateLangRef = useRef(onHydrateLanguage)
   const ttsEnabledRef = useRef(ttsEnabled)
 
   const committedBufferRef = useRef('')
@@ -269,6 +306,64 @@ export function useVoiceIO({
   useEffect(() => {
     onWakeRef.current = onWakeWordDetected
   }, [onWakeWordDetected])
+
+  useEffect(() => {
+    onHydrateLangRef.current = onHydrateLanguage
+  }, [onHydrateLanguage])
+
+  // Hydrate persisted voice preferences asynchronously after mount
+  useEffect(() => {
+    let cancelled = false
+    queueMicrotask(() => {
+      if (cancelled) return
+      try {
+        const raw = window.localStorage.getItem(VOICE_PREFS_STORAGE_KEY)
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            voiceMode?: VoiceMode
+            ttsEnabled?: boolean
+            language?: VoiceLanguage
+          }
+          if (parsed.voiceMode === 'wake' || parsed.voiceMode === 'direct') {
+            voiceModeRef.current = parsed.voiceMode
+            setVoiceMode(parsed.voiceMode)
+          }
+          if (typeof parsed.ttsEnabled === 'boolean') {
+            ttsEnabledRef.current = parsed.ttsEnabled
+            setTtsEnabled(parsed.ttsEnabled)
+          }
+          if (
+            parsed.language === 'Auto' ||
+            parsed.language === 'Hindi' ||
+            parsed.language === 'Telugu' ||
+            parsed.language === 'English'
+          ) {
+            onHydrateLangRef.current?.(parsed.language)
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      } finally {
+        if (!cancelled) prefsReadyRef.current = true
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Persist voice preferences when user updates them after hydration
+  useEffect(() => {
+    if (!prefsReadyRef.current) return
+    try {
+      window.localStorage.setItem(
+        VOICE_PREFS_STORAGE_KEY,
+        JSON.stringify({ voiceMode, ttsEnabled, language }),
+      )
+    } catch {
+      // Ignore storage errors
+    }
+  }, [voiceMode, ttsEnabled, language])
 
   const clearRestartTimeout = useCallback(() => {
     if (restartTimeoutRef.current !== null) {
@@ -308,10 +403,13 @@ export function useVoiceIO({
 
   const commitCapturedCommand = useCallback(
     (explicitText?: string) => {
-      const combined = (
+      const rawCombined = (
         explicitText ??
         `${committedBufferRef.current} ${activeSessionTextRef.current}`.trim()
       ).trim()
+      const sanitized = rawCombined
+        ? stripTrailingTriggerWord(rawCombined).cleaned || rawCombined
+        : ''
 
       captureStartResultIdxRef.current = lastProcessedResultLenRef.current
       resetCaptureBuffers()
@@ -332,8 +430,8 @@ export function useVoiceIO({
         }
       }
 
-      if (combined) {
-        onFinalRef.current(combined)
+      if (sanitized) {
+        onFinalRef.current(sanitized)
       }
     },
     [clearRestartTimeout, resetCaptureBuffers, setPhaseSync],
@@ -430,11 +528,13 @@ export function useVoiceIO({
         let sliceFinal = ''
         let sliceInterim = ''
         const startIdx = Math.min(captureStartResultIdxRef.current, event.results.length)
+        let latestFinalEndIdx = startIdx
         for (let i = startIdx; i < event.results.length; i++) {
           const result = event.results[i]
           const transcript = result[0]?.transcript ?? ''
           if (result.isFinal) {
             sliceFinal += ` ${transcript}`
+            latestFinalEndIdx = i + 1
           } else {
             sliceInterim += ` ${transcript}`
           }
@@ -443,27 +543,41 @@ export function useVoiceIO({
         const rawSlice = `${sliceFinal} ${sliceInterim}`.trim()
         if (rawSlice.length > 0) {
           rapidEndCountRef.current = 0
+          networkErrorCountRef.current = 0
         }
 
         if (phaseRef.current === 'standby') {
           const wake = stripWakePrefix(rawSlice)
-          if (!wake.found) return
+          if (!wake.found && voiceModeRef.current !== 'direct') {
+            // Advance past finalized ambient speech so stale audio never replays later on wake
+            if (latestFinalEndIdx > captureStartResultIdxRef.current) {
+              captureStartResultIdxRef.current = latestFinalEndIdx
+            }
+            return
+          }
+          if (!rawSlice) return
 
-          playWakeChime()
-          setWakeTriggered(true)
-          onWakeRef.current?.()
+          const initialRemainder = wake.found ? wake.remainder : rawSlice
+          if (wake.found) {
+            playWakeChime()
+            setWakeTriggered(true)
+            onWakeRef.current?.()
+            stripWakeInSliceRef.current = true
+          } else {
+            setWakeTriggered(false)
+            stripWakeInSliceRef.current = false
+          }
           setPhaseSync('capturing')
-          stripWakeInSliceRef.current = true
           committedBufferRef.current = ''
-          activeSessionTextRef.current = wake.remainder
-          setInterimTranscript(wake.remainder)
+          activeSessionTextRef.current = initialRemainder
+          setInterimTranscript(initialRemainder)
 
-          const immediate = stripTrailingTriggerWord(wake.remainder)
+          const immediate = stripTrailingTriggerWord(initialRemainder)
           if (immediate.triggered) {
             commitCapturedCommand(immediate.cleaned)
             return
           }
-          armSilenceTimer(wake.remainder.length > 0)
+          armSilenceTimer(initialRemainder.length > 0)
           return
         }
 
@@ -507,6 +621,23 @@ export function useVoiceIO({
           pendingTargetPhaseRef.current =
             phaseRef.current === 'capturing' ? 'capturing' : 'standby'
           setMicError("Telugu speech unsupported here — switching to 'en-IN' for Tenglish.")
+          return
+        }
+
+        if (event.error === 'network') {
+          networkErrorCountRef.current += 1
+          const mappedNet = mapMicError('network')
+          setMicError(mappedNet.message)
+          if (networkErrorCountRef.current >= 2) {
+            fatalErrorRef.current = true
+            handsFreeRef.current = false
+            pendingTargetPhaseRef.current = null
+            clearRestartTimeout()
+            setHandsFreeEnabled(false)
+            setNeedsGestureUnlock(false)
+            resetCaptureBuffers()
+            setPhaseSync('idle')
+          }
           return
         }
 
@@ -842,6 +973,7 @@ export function useVoiceIO({
     setNeedsGestureUnlock(false)
     fatalErrorRef.current = false
     rapidEndCountRef.current = 0
+    networkErrorCountRef.current = 0
     setMicError(null)
     clearRestartTimeout()
     resetCaptureBuffers()
@@ -867,6 +999,7 @@ export function useVoiceIO({
     setNeedsGestureUnlock(false)
     fatalErrorRef.current = false
     rapidEndCountRef.current = 0
+    networkErrorCountRef.current = 0
     setMicError(null)
     clearRestartTimeout()
     resetCaptureBuffers()
@@ -891,6 +1024,7 @@ export function useVoiceIO({
     clearRestartTimeout()
     fatalErrorRef.current = false
     rapidEndCountRef.current = 0
+    networkErrorCountRef.current = 0
     setMicError(null)
 
     if (handsFreeRef.current) {
@@ -927,10 +1061,23 @@ export function useVoiceIO({
     return nextValue
   }, [resumeStandbyAfterTts])
 
+  const toggleVoiceMode = useCallback(() => {
+    const nextMode: VoiceMode = voiceModeRef.current === 'wake' ? 'direct' : 'wake'
+    voiceModeRef.current = nextMode
+    setVoiceMode(nextMode)
+    unlockedRef.current = true
+    setNeedsGestureUnlock(false)
+    if (handsFreeRef.current && phaseRef.current === 'idle' && !fatalErrorRef.current) {
+      startRecognitionSession('standby')
+    }
+    return nextMode
+  }, [startRecognitionSession])
+
   return {
     isListening: voicePhase === 'capturing',
     isStandby: voicePhase === 'standby',
     handsFreeEnabled,
+    voiceMode,
     needsGestureUnlock: handsFreeEnabled && isSupported && needsGestureUnlock && voicePhase === 'idle',
     wakeTriggered,
     voicePhase,
@@ -948,6 +1095,7 @@ export function useVoiceIO({
     rearmMic,
     toggleListening,
     toggleHandsFree,
+    toggleVoiceMode,
     speak,
   }
 }
