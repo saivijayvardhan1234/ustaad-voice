@@ -57,7 +57,7 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
-### Run the 58-Case Pan-India Voice Stress Suite
+### Run the 64-Case Pan-India Voice Stress Suite
 
 Zero external test runner needed (transpiles `src/lib/partsCatalog.ts` and `src/lib/voiceParser.ts` in-memory via the installed `typescript` compiler):
 

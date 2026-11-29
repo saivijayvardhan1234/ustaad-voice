@@ -252,13 +252,15 @@
 .live-transcript-tray{width:min(740px,calc(100vw - 24px));max-height:calc(100dvh - 180px);overflow-y:auto}
 .voice-confirm-bar{width:min(760px,calc(100vw - 24px));max-height:calc(100dvh - 180px);overflow-y:auto}
 .voice-dock{width:min(1160px,calc(100vw - 24px));max-width:calc(100vw - 24px);box-sizing:border-box}
-.mic-side{flex-wrap:wrap;gap:8px}
+.mic-side{flex-wrap:nowrap;align-items:center;gap:6px;min-width:0}
+.parts-card-label{font-size:8px;line-height:1.2;text-align:right;overflow-wrap:anywhere;word-break:break-word;min-width:0}
 
 /* Wide desktop (>= 1100px): fluid horizontal scrollable bay rail with unclipped tilted phone card */
 @media(min-width:1100px){
   .bay-card.expanded{min-width:clamp(560px,52vw,680px);flex:1 0 clamp(560px,52vw,680px)}
   .bay-card.parts-bay.expanded{min-width:clamp(520px,48vw,640px);flex:1 0 clamp(520px,48vw,640px)}
-  .bay-card.collapsed{min-width:clamp(120px,11vw,148px);flex:0 0 clamp(120px,11vw,148px)}
+  .bay-card.collapsed{min-width:clamp(132px,12vw,156px);flex:0 0 clamp(132px,12vw,156px);padding:14px 10px;overflow:hidden}
+  .bay-card.collapsed .bay-card-head{gap:4px}
   .expanded-bay{grid-template-columns:minmax(270px,1fr) minmax(185px,215px);gap:14px}
 }
 
@@ -343,8 +345,8 @@
 .print-receipt-btn{display:inline-flex;align-items:center;gap:5px}
 
 @media print{
-  @page{size:80mm auto;margin:6mm}
-  body{background:#fff!important;color:#000!important}
+  @page{margin:10mm}
+  body{background:#fff!important;color:#171817!important}
   .page-shell>*:not(.thermal-receipt-sheet),
   .customer-portal-shell>*:not(.thermal-receipt-sheet),
   .payment-overlay,
@@ -354,14 +356,15 @@
   .voice-confirm-bar,
   .toast{display:none!important}
   .editorial-app,.customer-portal-app,.page-shell,.customer-portal-shell{padding:0!important;margin:0!important;width:100%!important;max-width:none!important;background:#fff!important}
-  .thermal-receipt-sheet{display:block!important;width:72mm;margin:0 auto;padding:6px 0;font-family:"Courier New",Courier,monospace;color:#000;font-size:11px;line-height:1.35}
-  .thermal-head{text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px}
-  .thermal-head strong{display:block;font-size:14px;letter-spacing:.3px}
-  .thermal-head small{display:block;font-size:9px}
-  .thermal-meta{border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;font-size:10px}
-  .thermal-meta div{display:flex;justify-content:space-between;gap:6px}
-  .thermal-items{border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px}
-  .thermal-item{display:flex;justify-content:space-between;gap:8px;margin-bottom:3px}
-  .thermal-total{display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:6px}
-  .thermal-foot{text-align:center;font-size:9px}
+  .thermal-receipt-sheet{display:block!important;width:100%;max-width:120mm;margin:12mm auto;padding:8mm;border:1.5px solid #171817;border-radius:6px;background:#fff;font-family:"Courier New",Courier,monospace;color:#171817;font-size:13px;line-height:1.5;box-sizing:border-box}
+  .thermal-head{text-align:center;border-bottom:1.5px dashed #171817;padding-bottom:8px;margin-bottom:10px}
+  .thermal-head strong{display:block;font-size:18px;font-weight:700;letter-spacing:.3px}
+  .thermal-head small{display:block;font-size:11px;margin-top:2px;color:#383a34}
+  .thermal-meta{border-bottom:1.5px dashed #171817;padding-bottom:8px;margin-bottom:10px;font-size:12px}
+  .thermal-meta div{display:flex;justify-content:space-between;gap:10px;margin-bottom:2px}
+  .thermal-items{border-bottom:1.5px dashed #171817;padding-bottom:8px;margin-bottom:10px}
+  .thermal-item{display:flex;justify-content:space-between;gap:12px;margin-bottom:5px;font-variant-numeric:tabular-nums}
+  .thermal-item b,.thermal-total span:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .thermal-total{display:flex;justify-content:space-between;font-size:16px;font-weight:700;margin-bottom:10px}
+  .thermal-foot{text-align:center;font-size:11px;line-height:1.45;color:#383a34}
 }

@@ -661,6 +661,14 @@ export const PARTS_CATALOG: CatalogPart[] = [
     detail: 'Foam wash, chain dry & polish',
     aliases: ['water wash', 'bike wash', 'foam wash', 'washing', 'polish'],
   },
+  {
+    id: 'alloy-rim',
+    name: 'Alloy Rim',
+    defaultPrice: 1200,
+    category: 'part',
+    detail: 'Front / rear alloy wheel rim',
+    aliases: ['alloy rim', 'alloy wheel', 'alloy room', 'wheel rim', 'eloy rim'],
+  },
 ]
 
 const VEHICLE_PATTERNS: Array<{
@@ -1098,6 +1106,70 @@ export function findCatalogParts(
         index: start,
         stockOut: best.stockOut,
       })
+    }
+  }
+
+  // Pass 2b: multi-word fuzzy fallback for custom stock items (allows minor Chrome ASR spelling drift)
+  const wordSpans: Array<{ word: string; start: number; end: number }> = []
+  const spanRegex = /\b[a-z0-9]{2,18}\b/g
+  let spanHit: RegExpExecArray | null
+  while ((spanHit = spanRegex.exec(normalized)) !== null) {
+    wordSpans.push({
+      word: spanHit[0],
+      start: spanHit.index,
+      end: spanHit.index + spanHit[0].length,
+    })
+  }
+  for (const cand of candidates) {
+    if (!cand.isCustom || matchedPartIds.has(cand.part.id)) continue
+    const aliasTokens = cand.alias.split(/\s+/).filter((t) => t.length >= 2)
+    if (aliasTokens.length < 2 || wordSpans.length < aliasTokens.length) continue
+    for (let w = 0; w <= wordSpans.length - aliasTokens.length; w++) {
+      let overlaps = false
+      let allMatch = true
+      for (let k = 0; k < aliasTokens.length; k++) {
+        const ws = wordSpans[w + k]
+        for (let i = ws.start; i < ws.end; i++) {
+          if (consumed[i]) {
+            overlaps = true
+            break
+          }
+        }
+        if (overlaps) {
+          allMatch = false
+          break
+        }
+        const aTok = aliasTokens[k]
+        const wTok = ws.word
+        const maxD = aTok.length >= 5 ? 1 : aTok.length >= 3 ? 1 : 0
+        const rawD = damerauLevenshtein(wTok, aTok)
+        const phonD = damerauLevenshtein(normalizePhonetic(wTok), normalizePhonetic(aTok))
+        if (Math.min(rawD, phonD) > maxD) {
+          allMatch = false
+          break
+        }
+      }
+      if (allMatch) {
+        const start = wordSpans[w].start
+        const end = wordSpans[w + aliasTokens.length - 1].end
+        for (let i = start; i < end; i++) consumed[i] = true
+        matchedPartIds.add(cand.part.id)
+        const { price, hasExplicitPrice } = extractClausePrice(
+          maskedForPrice,
+          start,
+          end,
+          cand.part.defaultPrice,
+        )
+        matches.push({
+          part: cand.part,
+          matchedAlias: normalized.slice(start, end),
+          price,
+          hasExplicitPrice,
+          index: start,
+          stockOut: cand.stockOut,
+        })
+        break
+      }
     }
   }
 

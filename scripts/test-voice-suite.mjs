@@ -50,7 +50,7 @@ const options = {
   defaultRtoPrefix: 'TS 09',
   liveStock,
   activePlates: ['TS 09 EF 4821', 'TS 09 AB 1192', 'TS 09 CD 3304', 'TS 09 GH 4421'],
-  activeCustomerNames: ['Ramesh', 'Karthik', 'Priya', 'Imran', 'Suresh'],
+  activeCustomerNames: ['Ramesh Yadav', 'Karthik Gowda', 'Priya Nair', 'Imran Shaikh', 'Suresh Reddy'],
   activeItemNames: [
     'Engine Oil',
     'Front Brake Pad',
@@ -641,6 +641,68 @@ const tests = [
     input: 'undo karo',
     check: (cmds) => {
       assert.equal(cmds[0]?.intent, 'UNDO_LAST')
+    },
+  },
+
+  // --- 9. Real Chrome ASR Mishearing Regressions (Chunk 8.5) ---
+  {
+    group: 'Chrome ASR Regressions',
+    name: 'Khata ASR variant: "Kata download karo"',
+    input: 'Kata download karo',
+    check: (cmds) => {
+      assert.equal(cmds[0]?.intent, 'VOICE_UI_ACTION')
+      assert.equal(cmds[0].uiAction, 'EXPORT_KHATA')
+    },
+  },
+  {
+    group: 'Chrome ASR Regressions',
+    name: 'Spaced phone number: "customer number 7036 749 408"',
+    input: 'customer number 7036 749 408',
+    check: (cmds) => {
+      assert.equal(cmds[0]?.intent, 'SET_CUSTOMER_PHONE')
+      assert.equal(cmds[0].phone, '7036749408')
+    },
+  },
+  {
+    group: 'Chrome ASR Regressions',
+    name: 'UPI + Suzuki Access collision guard: "UPA ID Vijay at ok access set karo"',
+    input: 'UPA ID Vijay at ok access set karo',
+    check: (cmds) => {
+      assert.equal(cmds[0]?.intent, 'ADMIN_ACTION')
+      assert.equal(cmds[0].adminOp, 'SET_UPI')
+      assert.equal(cmds[0].upiId, 'vijay@okaxis')
+    },
+  },
+  {
+    group: 'Chrome ASR Regressions',
+    name: 'Stock add ASR variant: "and new stock alloy room 1200 cutie three"',
+    input: 'and new stock alloy room 1200 cutie three',
+    check: (cmds) => {
+      assert.equal(cmds[0]?.intent, 'STOCK_ACTION')
+      assert.equal(cmds[0].stockOp, 'ADD_PART')
+      assert.equal(cmds[0].partName, 'Alloy Rim')
+      assert.equal(cmds[0].price, 1200)
+      assert.equal(cmds[0].qty, 3)
+    },
+  },
+  {
+    group: 'Chrome ASR Regressions',
+    name: 'Add Alloy Rim to job card: "alloy Rim add karo"',
+    input: 'alloy Rim add karo',
+    check: (cmds) => {
+      assert.equal(cmds[0]?.intent, 'ADD_ITEM')
+      assert.equal(cmds[0].items[0].name, 'Alloy Rim')
+      assert.equal(cmds[0].items[0].price, 1200)
+    },
+  },
+  {
+    group: 'Chrome ASR Regressions',
+    name: 'Karo heard as crore: "Priya ka Activa ka brake shoe 750 crore"',
+    input: 'Priya ka Activa ka brake shoe 750 crore',
+    check: (cmds) => {
+      assert.equal(cmds[0]?.intent, 'UPDATE_PRICE')
+      assert.equal(cmds[0].newPrice, 750)
+      assert.equal(cmds[0].targetCustomer, 'Priya Nair')
     },
   },
 ]

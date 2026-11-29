@@ -412,6 +412,7 @@ function extractFullPlate(text: string): string | null {
 
 function extractFourDigits(text: string): string | null {
   const cleaned = text
+    .replace(/(?:\+?91[\s.-]?)?[6-9](?:[\s.-]*\d){9}/g, ' ')
     .replace(/\b(?:10w-?30|20w-?50|10w-?40|202\d)\b/gi, ' ')
     .replace(/(?:₹|rs\.?|rupees?|rupaye|rupayalu)\s*\d{2,5}/gi, ' ')
     .replace(/\b\d{2,5}\s*(?:rs\.?|rupees?|rupaye|rupayalu|baje|pm|am|ghante|hrs?|gante)\b/gi, ' ')
@@ -505,13 +506,44 @@ function extractDeadline(text: string): string | null {
 
 function extractCustomerPhone(text: string): string | null {
   const withCue = text.match(
-    /(?:customer|phone|mobile|whatsapp|contact|number|nambar|no\.?|నెంబర్)\s*(?:is|hai|pe|par|ko|ki|:|-|=)?\s*(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5}|[6-9]\d{9})/i,
+    /(?:customer|phone|mobile|whatsapp|contact|number|nambar|no\.?|నెంబర్)\s*(?:is|hai|pe|par|ko|ki|:|-|=)?\s*(?:\+?91[\s.-]?)?([6-9](?:[\s.-]*\d){9})(?=$|\s|[,.!?])/i,
   )
-  const standalone = text.match(/(?:^|\s)(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5}|[6-9]\d{9})(?:\s|$)/)
+  const standalone = text.match(
+    /(?:^|\s)(?:\+?91[\s.-]?)?([6-9](?:[\s.-]*\d){9})(?=$|\s|[,.!?])/,
+  )
   const raw = withCue?.[1] ?? standalone?.[1]
   if (!raw) return null
   const digits = raw.replace(/\D/g, '')
   return digits.length === 10 ? digits : null
+}
+
+const SPOKEN_SMALL_NUMBERS: Record<string, number> = {
+  one: 1, won: 1, ek: 1, okati: 1,
+  two: 2, do: 2, rendu: 2,
+  three: 3, tree: 3, teen: 3, mudu: 3, moodu: 3,
+  four: 4, char: 4, chaar: 4, naalugu: 4,
+  five: 5, panch: 5, paanch: 5, aidu: 5,
+  six: 6, che: 6, chhe: 6, aaru: 6,
+  seven: 7, saat: 7, sat: 7, edu: 7, eedu: 7,
+  eight: 8, aath: 8, enimidi: 8,
+  nine: 9, nau: 9, tommidi: 9,
+  ten: 10, das: 10, padi: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, twenty: 20,
+}
+
+function normalizeUpiDomainHandle(rawDomain: string): string {
+  let d = rawDomain.toLowerCase().trim()
+  d = d
+    .replace(/\bok\s+access\b/g, 'okaxis')
+    .replace(/\bok\s+axis\b/g, 'okaxis')
+    .replace(/\bok\s+icici\b/g, 'okicici')
+    .replace(/\bok\s+hdfc(?:\s+bank)?\b/g, 'okhdfcbank')
+    .replace(/\bok\s+sbi\b/g, 'oksbi')
+    .replace(/\by\s+b\s+l\b/g, 'ybl')
+    .replace(/\bi\s+b\s+l\b/g, 'ibl')
+    .replace(/\ba\s+x\s+l\b/g, 'axl')
+    .replace(/\bpay\s+tm\b/g, 'paytm')
+  return d.replace(/\s+/g, '')
 }
 
 export function parseVoiceCommand(
@@ -545,7 +577,10 @@ export function parseVoiceCommand(
     }
   }
 
-  const normalized = normalizeHinglishNumbers(trimmed)
+  const normalized = normalizeHinglishNumbers(trimmed).replace(
+    /\b(\d{2,4})\s+(?:crore|coro|kero|caro)\b/gi,
+    '$1 karo',
+  )
   const fullPlate = extractFullPlate(trimmed)
   const fourDigits = extractFourDigits(trimmed)
   const matchedActivePlate = (() => {
@@ -863,7 +898,7 @@ export function parseVoiceCommand(
       }
     }
     if (
-      /\b(?:report\s+export(?:\s+karo)?|khata\s+(?:download|export)(?:\s+karo)?|export\s+(?:khata|csv|report)|csv\s+(?:download|export)(?:\s+karo)?|download\s+(?:khata|csv|report))\b/i.test(
+      /\b(?:(?:khata|kata|katha|khatta|khatha|account|ledger|report|csv)\s+(?:download|export|nikalo|save)(?:\s+karo)?|(?:download|export|nikalo|save)\s+(?:the\s+)?(?:khata|kata|katha|khatta|khatha|account|ledger|report|csv)(?:\s+karo)?)\b/i.test(
         normalized,
       )
     ) {
@@ -915,17 +950,21 @@ export function parseVoiceCommand(
 
   // 0-admin. Admin Settings Commands (explicit prefixes only — never collides with job cards)
   if (
-    /\b(?:upi(?:\s+id)?|vpa)\b/i.test(trimmed) &&
+    /\b(?:up[ia]i?|u\.?\s*p\.?\s*i\.?|vpa)(?:\s+id)?\b/i.test(trimmed) &&
     !/\b(?:done|se\b|bhej|scan|qr|dikhao|paid)\b/i.test(trimmed)
   ) {
-    const upiBody = trimmed
-      .replace(/.*\b(?:upi(?:\s+id)?|vpa)\b/i, '')
+    const rawUpi = trimmed
+      .replace(/.*\b(?:up[ia]i?|u\.?\s*p\.?\s*i\.?|vpa)(?:\s+id)?\b/i, '')
       .replace(/\b(?:is|hai|ko|to|as|set\s+karo|change\s+to|update\s+to|rakho|karo|set)\b/gi, ' ')
-      .replace(/\s+at\s+(?:the\s+rate(?:\s+of)?\s+)?/gi, '@')
+      .replace(/\s+(?:at\s+the\s+rate(?:\s+of)?|at)\s+/gi, '@')
       .replace(/\s+dot\s+/gi, '.')
-      .replace(/\s+/g, '')
       .replace(/[.!?…]+$/, '')
-      .toLowerCase()
+      .trim()
+    const [rawLocal = '', ...rawRest] = rawUpi.split('@')
+    const upiBody =
+      rawRest.length > 0
+        ? `${rawLocal.replace(/\s+/g, '').toLowerCase()}@${normalizeUpiDomainHandle(rawRest.join('@'))}`
+        : ''
     if (/^[a-z0-9._-]+@[a-z0-9.-]+$/i.test(upiBody)) {
       return {
         intent: 'ADMIN_ACTION',
@@ -996,7 +1035,7 @@ export function parseVoiceCommand(
   }
 
   const shopWhatsappMatch = trimmed.match(
-    /\b(?:shop|garage|my|admin)\s+whatsapp(?:\s+(?:number|no))?.*?(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5}|[6-9]\d{9})\b/i,
+    /\b(?:shop|garage|my|admin)\s+whatsapp(?:\s+(?:number|no))?.*?(?:\+?91[\s.-]?)?([6-9](?:[\s.-]*\d){9})(?=$|\s|[,.!?])/i,
   )
   if (shopWhatsappMatch?.[1]) {
     const digits = shopWhatsappMatch[1].replace(/\D/g, '')
@@ -1014,21 +1053,30 @@ export function parseVoiceCommand(
 
   // 0-stock. Voice-Controlled Stock Inventory CRUD (strictly requires explicit stock/qty/out-of-stock/in-stock cue)
   if (
-    /\b(?:stock|inventory|qty|quantity|out\s+of\s+stock|in\s+stock|naya\s+stock|new\s+stock|new\s+part)\b/i.test(
+    /\b(?:stock|inventory|qty|quantity|cutie|cuty|pieces?|pcs|out\s+of\s+stock|in\s+stock|naya\s+stock|new\s+stock|new\s+part)\b/i.test(
       normalized,
     ) &&
     !/\b(?:mangwa\w*|parts\s+runner|order\s+karo|dukhan\s+se|shop\s+se)\b/i.test(normalized)
   ) {
+    const qtyWordAlternation = Object.keys(SPOKEN_SMALL_NUMBERS).join('|')
+    const qtyRegex = new RegExp(
+      `\\b(?:qty|quantity|cutie|cuty|q\\s*t|pieces?|pcs|piece)\\s*(?:is|of|to|set|:)?\\s*(\\d{1,2}|${qtyWordAlternation})\\b`,
+      'i',
+    )
+    const qtyGlobalRegex = new RegExp(qtyRegex.source, 'gi')
     const isAddNewStock =
-      /\b(?:add\s+new\s+stock|naya\s+(?:part|stock)|new\s+stock|new\s+part(?:\s+in\s+stock)?|stock\s+mein\s+add)\b/i.test(
+      /\b(?:(?:add|and|an|at)\s+)?(?:new\s+stock|naya\s+(?:part|stock)|new\s+part(?:\s+in\s+stock)?|stock\s+mein\s+add)\b/i.test(
         normalized,
       )
-    const qtyMatch = normalized.match(/\b(?:qty|quantity)\s*(?:is|of|to|set|:)?\s*(\d{1,2})\b/i)
-    const qtyNum = qtyMatch ? Number.parseInt(qtyMatch[1], 10) : undefined
+    const qtyMatch = normalized.match(qtyRegex)
+    const qtyToken = qtyMatch?.[1]?.toLowerCase()
+    const qtyNum = qtyToken
+      ? SPOKEN_SMALL_NUMBERS[qtyToken] ??
+        (/^\d{1,2}$/.test(qtyToken) ? Number.parseInt(qtyToken, 10) : undefined)
+      : undefined
 
     if (isAddNewStock) {
-      const strippedForPrice = normalized
-        .replace(/\b(?:qty|quantity)\s*(?:is|of|to|set|:)?\s*\d{1,2}\b/gi, ' ')
+      const strippedForPrice = normalized.replace(qtyGlobalRegex, ' ')
       const explicitNumMatch = strippedForPrice.match(/\b(\d{2,5})\b/)
       const explicitNum = explicitNumMatch ? Number.parseInt(explicitNumMatch[1], 10) : null
       const safeExplicit =
@@ -1037,18 +1085,21 @@ export function parseVoiceCommand(
         extractSpokenPrice(strippedForPrice) ?? safeExplicit ?? matchedParts[0]?.price ?? 250
       const cleanedPart = strippedForPrice
         .replace(
-          /\b(?:add\s+new\s+stock|naya\s+part|naya\s+stock|new\s+stock|new\s+part|stock\s+mein\s+add|stock|inventory|in\s+stock|add\s+karo|add|karo|rakho|rupees|rupaye|rs\.?|₹|set)\b/gi,
+          /\b(?:(?:add|and|an|at)\s+)?(?:new\s+stock|naya\s+part|naya\s+stock|new\s+part)\b|\b(?:stock\s+mein\s+add|stock|inventory|in\s+stock|add\s+karo|add|karo|rakho|rupees|rupaye|rs\.?|₹|set)\b/gi,
           ' ',
         )
+        .replace(/^(?:add|and|an|at)\b/gi, ' ')
         .replace(/\d+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
-      const partName = cleanedPart
-        ? cleanedPart
-            .split(/\s+/)
-            .map((w) => `${w.charAt(0).toUpperCase()}${w.slice(1)}`)
-            .join(' ')
-        : 'Custom Stock Part'
+      const partName = matchedParts[0]
+        ? matchedParts[0].part.name
+        : cleanedPart
+          ? cleanedPart
+              .split(/\s+/)
+              .map((w) => `${w.charAt(0).toUpperCase()}${w.slice(1)}`)
+              .join(' ')
+          : 'Custom Stock Part'
       const safeQty = qtyNum ?? 2
       return {
         intent: 'STOCK_ACTION',
@@ -1095,7 +1146,7 @@ export function parseVoiceCommand(
     const extractStockPartName = () => {
       if (matchedParts[0]) return matchedParts[0].part.name
       const cleaned = normalized
-        .replace(/\b(?:qty|quantity)\s*(?:is|of|to|set|:)?\s*\d{1,2}\b/gi, ' ')
+        .replace(qtyGlobalRegex, ' ')
         .replace(
           /\b(?:stock\s+mein|in\s+stock|out\s+of\s+stock|stock\s+aa\s+gaya|stock\s+khatam|stock\s+nahi|stock|inventory|price|rate|ka|ki|ke|mein|set|mark|karo|to|is|rupees|rupaye|rs\.?|₹)\b/gi,
           ' ',
