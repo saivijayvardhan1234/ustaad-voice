@@ -490,6 +490,7 @@ export default function Page() {
   })
   const [whatsappShare, setWhatsappShare] = useState<WhatsappShareModal | null>(null)
   const [customerViewPlate, setCustomerViewPlate] = useState<string | null>(null)
+  const [manualLivePlate, setManualLivePlate] = useState<string | null>(null)
   const [pendingVoiceConfirm, setPendingVoiceConfirm] = useState<PendingVoiceConfirm | null>(null)
   const [undoStack, setUndoStack] = useState<Job[][]>([])
   const [flashRow, setFlashRow] = useState<{ plate: string; itemName: string } | null>(null)
@@ -888,6 +889,7 @@ export default function Page() {
       if (!notice) return
       if (customerViewPlate) {
         if (notice.kind === 'ESTIMATE_SENT') {
+          setManualLivePlate(null)
           setLiveRelayNotice(notice)
           feedback(`New WhatsApp estimate received for ${notice.plate} (${money(notice.bill)})`)
         }
@@ -2769,8 +2771,9 @@ export default function Page() {
     const isLiveFeed = customerViewPlate.trim().toLowerCase() === 'live'
     const normalizedQuery = customerViewPlate.replace(/\s+/g, '').toLowerCase()
     const liveTargetPlate = liveRelayNotice?.kind === 'ESTIMATE_SENT' ? liveRelayNotice.plate : null
+    const activeLivePlate = manualLivePlate ?? liveTargetPlate
     const customerJob = isLiveFeed
-      ? (liveTargetPlate ? jobs.find((j) => j.plate === liveTargetPlate) : null) ??
+      ? (activeLivePlate ? jobs.find((j) => j.plate === activeLivePlate) : null) ??
         floorJobs.find((j) => j.status === 'Pending Approval') ??
         floorJobs[0] ??
         jobs.find((j) => !j.paid) ??
@@ -2782,7 +2785,7 @@ export default function Page() {
     const showWaIncomingBadge = Boolean(
       customerJob &&
         liveRelayNotice?.kind === 'ESTIMATE_SENT' &&
-        (isLiveFeed || liveRelayNotice.plate === customerJob.plate),
+        liveRelayNotice.plate === customerJob.plate,
     )
     return (
       <main className="editorial-app customer-portal-app">
@@ -2803,6 +2806,27 @@ export default function Page() {
           </div>
           {customerJob ? (
             <section className="payment-detail-card customer-portal-card" aria-label="Live customer bill">
+              {isLiveFeed && floorJobs.length > 0 && (
+                <div className="customer-bay-switcher" role="navigation" aria-label="Switch live bay">
+                  <span className="customer-bay-switcher-label">Auto-syncs on WhatsApp send · Switch bay:</span>
+                  <div className="customer-bay-pills">
+                    {floorJobs.map((bayJob) => {
+                      const isActive = customerJob.id === bayJob.id
+                      return (
+                        <button
+                          key={bayJob.id}
+                          type="button"
+                          className={`customer-bay-pill ${isActive ? 'active' : ''}`}
+                          aria-pressed={isActive}
+                          onClick={() => setManualLivePlate(bayJob.plate)}
+                        >
+                          {bayJob.plate}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
               <div className="customer-portal-badges">
                 <span className="customer-sync-pill"><i /> Live Sync Active</span>
                 {showWaIncomingBadge && (
@@ -3411,7 +3435,7 @@ export default function Page() {
           {ttsEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
         </button>
       </div>
-      <div className="dictation-box">
+      <form className="dictation-box dictation-form" onSubmit={e => e.preventDefault()}>
         <input
           aria-label="Voice command"
           value={isListening && interimTranscript ? interimTranscript : dictation}
@@ -3480,20 +3504,11 @@ export default function Page() {
         <button type="button" aria-label="Send voice command" onClick={() => runCommand(dictation)}>
           <Send size={16} />
         </button>
-      </div>
-      <div className="quick-tests">
-        <button type="button" onClick={() => runCommand('TS09 8877 Pulsar 150, front brake pad khatam, engine oil, labour 300')}><Plus size={12} /> Create Pulsar Card</button>
-        <button type="button" onClick={() => runCommand('4421 pichli baar oil kab badla tha')}><Clock3 size={12} /> Recall 4421 History</button>
-        <button type="button" onClick={() => runCommand('350 nahi labour 450 karo')}><Wrench size={12} /> Fix: 350→450</button>
-        <button type="button" onClick={() => runCommand('clutch plate jal gaya 850 add karo')}><Plus size={12} /> Clutch Plate ₹850</button>
-        <button type="button" onClick={() => runCommand('uhh... khrr... brake maybe 50 rupees?')}><CircleHelp size={12} /> Noisy Input Test</button>
-      </div>
+      </form>
       <div className="dock-status">
         <Mic size={13} />
         <span>
-          {isListening ? 'Mic live' : isStandby ? 'Wake standby' : 'Mic standby'} · {VOICE_LANGUAGE_LOCALE[language]}
-          <br />
-          {engineStatus.mode === 'hybrid' ? 'Hybrid Engine' : 'Local Engine'}
+          {isListening ? 'Mic live' : isStandby ? 'Wake standby' : 'Mic standby'} · {VOICE_LANGUAGE_LOCALE[language]} · {engineStatus.mode === 'hybrid' ? 'Hybrid Engine' : 'Local Engine'}
         </span>
       </div>
     </footer>

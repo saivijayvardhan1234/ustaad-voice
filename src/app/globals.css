@@ -344,6 +344,73 @@
 .thermal-receipt-sheet{display:none}
 .print-receipt-btn{display:inline-flex;align-items:center;gap:5px}
 
+/* Final UI Polish 1: Spacious single-row Voice Dock without quick-tests clutter */
+.editorial-app{padding-bottom:120px}
+.voice-dock{display:flex;align-items:center;justify-content:space-between;gap:12px;width:min(1160px,calc(100vw - 24px));max-width:calc(100vw - 24px);min-height:72px;padding:10px 14px;box-sizing:border-box}
+.mic-side{display:flex;align-items:center;flex-shrink:0;flex-wrap:nowrap;gap:8px}
+.dictation-form{flex:1 1 280px;min-width:220px;margin:0}
+.dock-status{flex-shrink:0;min-width:0;display:flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid #e3dfd2;border-radius:999px;background:#f6f4ec;color:#55564e;white-space:nowrap}
+.dock-status svg{flex-shrink:0;color:#7b7c72}
+.dock-status span{font:600 9px var(--mono);line-height:1.1;white-space:nowrap}
+
+/* Final UI Polish 2: Decorative SVGs behind cards (<1440px hidden) & Bay 04 fit without clipping */
+.bay-stage .side-wheel,
+.bay-stage .side-gear,
+.bay-stage .wrench-art,
+.bay-stage .sparkle-doodle,
+.bg-wheel,
+.bg-wrench,
+.bg-gear{z-index:0;pointer-events:none}
+.workshop-floor,
+.bay-accordion{position:relative;z-index:2;padding-right:16px}
+@media(max-width:1439px){
+  .bay-stage .side-wheel,
+  .bay-stage .wrench-art,
+  .bay-stage .side-gear,
+  .bay-stage .sparkle-doodle,
+  .bg-wheel,
+  .bg-wrench,
+  .bg-gear{display:none}
+}
+@media(min-width:1100px){
+  .bay-card.expanded{min-width:clamp(520px,48vw,640px);flex:1 0 clamp(520px,48vw,640px)}
+  .bay-card.parts-bay.expanded{min-width:clamp(520px,48vw,640px);flex:1 0 clamp(520px,48vw,640px)}
+  .bay-card.collapsed{min-width:clamp(120px,10.5vw,138px);flex:0 0 clamp(120px,10.5vw,138px);padding:14px 10px;overflow:hidden}
+  .expanded-bay{grid-template-columns:minmax(255px,1fr) minmax(175px,205px);gap:12px}
+}
+@media(max-width:1099px) and (min-width:761px){
+  .bay-card.expanded,
+  .bay-card.parts-bay.expanded{min-width:min(100%,480px);flex:1 0 min(100%,480px)}
+  .bay-card.collapsed{min-width:118px;flex:0 0 118px;padding:12px 9px}
+}
+@media(max-width:979px){
+  .editorial-app{padding-bottom:170px}
+  .voice-dock{flex-wrap:wrap;gap:8px;padding:10px 12px;min-height:0}
+  .mic-side{flex-wrap:wrap;gap:6px;flex-shrink:1}
+  .dictation-form{flex:1 1 100%;min-width:0}
+  .dock-status{display:none}
+  .live-transcript-tray,.voice-confirm-bar{bottom:138px}
+  .voice-confirm-bar.with-tray{bottom:280px}
+  .toast{bottom:146px}
+}
+@media(max-width:760px){
+  .editorial-app{padding-bottom:185px}
+  .voice-dock{width:calc(100% - 16px);bottom:6px;padding:8px;gap:6px}
+  .mic-side{width:100%}
+  .dictation-form{height:42px}
+  .live-transcript-tray,.voice-confirm-bar{bottom:146px}
+  .voice-confirm-bar.with-tray{bottom:284px}
+  .toast{bottom:154px}
+}
+
+/* Final UI Polish 3: Live Customer Feed (/?customer=live) Bay Switcher Strip */
+.customer-bay-switcher{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 10px;border:1px solid #e1dccd;border-radius:8px;background:#f5f2e8}
+.customer-bay-switcher-label{font:700 9px var(--mono);color:#5f605b;letter-spacing:.2px}
+.customer-bay-pills{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.customer-bay-pill{padding:4px 9px;border:1px solid #cfc9b8;border-radius:999px;background:#fffef9;color:#252720;font:700 9.5px var(--mono);letter-spacing:.2px;transition:border-color .15s ease,background .15s ease,color .15s ease,transform .12s ease}
+.customer-bay-pill:hover{border-color:#eb6b1d;color:#9d471d;transform:translateY(-1px)}
+.customer-bay-pill.active{border-color:#171817;background:#171817;color:#faf9f2}
+
 @media print{
   @page{size:A4 portrait;margin:12mm}
   html,body{width:auto!important;min-width:0!important;margin:0!important;padding:0!important;background:#ffffff!important;color:#111!important}
