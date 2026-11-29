@@ -64,6 +64,8 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'oil',
       'tel',
       'ఆయిల్',
+      'इंजन ऑयल',
+      'ऑयल',
     ],
   },
   {
@@ -89,6 +91,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'brayk',
       'బ్రేక్ ప్యాడ్',
       'బ్రేక్',
+      'ब्रेक पैड',
     ],
   },
   {
@@ -137,6 +140,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'klach',
       'క్లచ్ ప్లేట్',
       'క్లచ్',
+      'क्लच प्लेट',
     ],
     commonStockOrder: true,
   },
@@ -184,6 +188,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'sprak',
       'plug',
       'స్పార్క్ ప్లగ్',
+      'स्पार्क प्लग',
     ],
   },
   {
@@ -192,7 +197,16 @@ export const PARTS_CATALOG: CatalogPart[] = [
     defaultPrice: 220,
     category: 'part',
     detail: 'Paper / foam element · 1 pc',
-    aliases: ['air filter', 'air filtar', 'hawa filter', 'hawa filtar', 'air element', 'filtar', 'filter'],
+    aliases: [
+      'air filter',
+      'air filtar',
+      'hawa filter',
+      'hawa filtar',
+      'air element',
+      'filtar',
+      'filter',
+      'फिल्टर',
+    ],
   },
   {
     id: 'chain-sprocket-kit',
@@ -213,6 +227,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'chane kit',
       'sprocket',
       'చైన్ కిట్',
+      'चेन',
     ],
     commonStockOrder: true,
   },
@@ -258,6 +273,8 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'pani',
       'లేబర్',
       'పని',
+      'लेबर',
+      'मजदूरी',
     ],
   },
   {
@@ -266,7 +283,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
     defaultPrice: 1350,
     category: 'part',
     detail: 'MF sealed battery · warranty',
-    aliases: ['cell battery', 'battery', 'battry', 'betri', 'amaron', 'exide', 'బ్యాటరీ'],
+    aliases: ['cell battery', 'battery', 'battry', 'betri', 'amaron', 'exide', 'బ్యాటరీ', 'बैटरी'],
     commonStockOrder: true,
   },
   {
@@ -283,6 +300,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'headlight',
       'led bulb',
       'bulb',
+      'बल्ब',
     ],
   },
   {
@@ -310,7 +328,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
     defaultPrice: 260,
     category: 'part',
     detail: 'Single / dual tone · 1 pc',
-    aliases: ['electric horn', 'peepni', 'haran', 'horn'],
+    aliases: ['electric horn', 'peepni', 'haran', 'horn', 'हॉर्न'],
   },
   {
     id: 'carburetor-cleaning',
@@ -344,6 +362,7 @@ export const PARTS_CATALOG: CatalogPart[] = [
       'puncher',
       'flat tyre',
       'పంక్చర్',
+      'पंचर',
     ],
   },
   {
@@ -460,7 +479,35 @@ export const PARTS_CATALOG: CatalogPart[] = [
     defaultPrice: 320,
     category: 'part',
     detail: 'LH + RH rear view pair',
-    aliases: ['looking glass', 'side mirror', 'mirror set', 'sheesha', 'mirror', 'aina'],
+    aliases: [
+      'looking glass',
+      'left side mirror',
+      'right side mirror',
+      'side mirror',
+      'mirror set',
+      'sheesha',
+      'mirror',
+      'aina',
+      'मिरर',
+      'आईना',
+      'शीशा',
+    ],
+  },
+  {
+    id: 'handle-grip-set',
+    name: 'Handle Grip Set',
+    defaultPrice: 140,
+    category: 'part',
+    detail: 'LH + RH rubber grip pair',
+    aliases: ['handle grip set', 'handle grip', 'rubber grip', 'grip set', 'grip', 'हैंडल ग्रिप', 'ग्रिप'],
+  },
+  {
+    id: 'side-stand-welding',
+    name: 'Side Stand / Welding',
+    defaultPrice: 150,
+    category: 'labour',
+    detail: 'Stand repair & gas/arc welding',
+    aliases: ['side stand welding', 'stand welding', 'side stand', 'welding', 'center stand', 'साइड स्टैंड', 'वेल्डिंग'],
   },
   {
     id: 'choke-cable',
@@ -712,15 +759,31 @@ export function normalizeHinglishNumbers(text: string): string {
 
 export function maskNonPriceTokens(text: string): string {
   let masked = normalizeHinglishNumbers(text)
-  // Mask full Indian registration plates (e.g. TS09 9988, AP 28 AB 7712)
-  masked = masked.replace(/\b[a-z]{2}\s*[-]?\s*\d{1,2}\s*(?:[a-z]{1,3}\s*)?\d{4}\b/gi, (m) => ' '.repeat(m.length))
-  // Mask standalone 4-digit plate numbers
-  masked = masked.replace(/\b\d{4}\b/g, (m) => ' '.repeat(m.length))
+  // Mask full Indian registration plates including spaced 4-digit endings (e.g. TS09 9988, TS 09 44 21, AP 28 AB 7712)
+  masked = masked.replace(
+    /\b[a-z]{2}\s*[-]?\s*\d{1,2}\s*(?:[a-z]{1,3}\s*)?(?:\d{4}|\d{2}\s+\d{2})\b/gi,
+    (m) => ' '.repeat(m.length),
+  )
+  // Mask vehicle model + 4-digit plate pairs (e.g. "Activa 3344", "Pulsar 8877")
+  masked = masked.replace(
+    /\b(?:pulsar|pulser|palsar|activa|aktiva|apache|apachi|splendor|splender|jupiter|access|shine|bullet|classic|deluxe|auto|fz|xl)\s+\d{4}\b/gi,
+    (m) => ' '.repeat(m.length),
+  )
+  // Mask clock times & hour durations (e.g. "5 baje", "5:30 pm", "2 ghante", "6 gante")
+  masked = masked.replace(
+    /\b\d{1,2}(?::\d{2})?\s*(?:am|pm|baje|gante|ghante|hours?|hrs?|o'clock)\b/gi,
+    (m) => ' '.repeat(m.length),
+  )
   // Mask oil viscosity & electrical specs so 10w30 / 20w50 / 12v never parse as prices
   masked = masked.replace(/\b(?:10w-?30|10w-?40|20w-?50|15w-?40|12v|35w|4ah|5ah|xl100|rtr\s*160|rtr\s*200)\b/gi, (m) => ' '.repeat(m.length))
   // Mask bike model numbers so Pulsar 150 / Activa 6G / Classic 350 never parse as prices
   masked = masked.replace(
     /\b(?:pulsar|pulser|palsar|apache|apachi|rtr|classic|bullet|access|shine|sp|fz|jupiter|duke)\s*(?:125|150|160|180|200|220f?|350|100)\b/gi,
+    (m) => ' '.repeat(m.length),
+  )
+  // Mask standalone 4-digit plate numbers unless preceded/followed by explicit currency or labour cues
+  masked = masked.replace(
+    /(?<![₹]\s*)(?<!\b(?:rs|inr|labour|labor|service|price|rate|charge|bill|total)\s*)\b\d{4}\b(?!\s*(?:₹|rs\.?|rupees?|rupaye|rupayalu|\/-)\b)/gi,
     (m) => ' '.repeat(m.length),
   )
   return masked
@@ -752,12 +815,14 @@ export function detectVehicleModel(text: string): DetectedVehicle | null {
 
 const FUZZY_STOP_WORDS = new Set([
   'pulsar', 'pulser', 'activa', 'apache', 'splendor', 'jupiter', 'bullet', 'classic', 'access', 'deluxe', 'shine',
-  'badla', 'badlo', 'badal', 'lagao', 'daalo', 'pettu', 'petteseyi', 'veseyi', 'marchu', 'marchali', 'marcheyi',
+  'badla', 'badlo', 'badal', 'badalna', 'lagao', 'daalo', 'pettu', 'petteseyi', 'veseyi', 'marchu', 'marchali', 'marcheyi',
   'cheyyi', 'kholo', 'batao', 'dikhao', 'choodu', 'chudu', 'chupinchu', 'history', 'memory', 'record', 'khata',
   'customer', 'number', 'phone', 'mobile', 'whatsapp', 'approve', 'approved', 'confirm', 'payment', 'settled',
   'cleared', 'received', 'rupees', 'rupaye', 'rupayalu', 'dabbulu', 'paisalu', 'hazaar', 'vandalu', 'pichli',
   'previous', 'khatam', 'kharab', 'kharaab', 'broken', 'damaged', 'taka', 'lava', 'podu', 'maathu', 'kavali',
   'poyindi', 'chahiye', 'needed', 'replace', 'change', 'install', 'include', 'mechanic', 'workshop', 'admin',
+  'nikal', 'galti', 'karwana', 'padega', 'maadu', 'haaku', 'badlisu', 'torisu', 'kotru', 'aythu', 'hesaru',
+  'sanje', 'rakho', 'bhejo', 'ghante', 'shaam', 'subah', 'evening', 'morning', 'ready', 'deadline', 'duddu',
 ])
 
 function normalizePhonetic(word: string): string {
@@ -801,7 +866,7 @@ function extractClausePrice(
   const beforeSlice = maskedForPrice.slice(Math.max(0, start - 18), start).split(/[,.;]/).pop() ?? ''
 
   const afterPriceMatch = afterSlice.match(
-    /^\s*(?:(?:jal|toot|tut|kat|ghis)\s+gaya|(?:kharab|khatam|kharaab|damage|damaged|broken|worn|loose|badal(?:na|do)?|taka|lava|podu|maathu|lagao|laga(?:\s+do)?|daal(?:o|\s+do)?|pettu|petteseyi|veseyi|veyyi|marcheyi|marchali|kavali|poyindi|chahiye|replace|change|needed|new)\s*(?:hai|ho\s+gaya)?|ka|ke|ki|for|at|rs\.?|₹|charge|is|:|=)?\s*(?:₹|rs\.?)?\s*(\d{2,4})\b(?:\s*(?:ka|rs\.?|rupaye|rupees|\/-))?/i,
+    /^\s*(?:(?:jal|toot|tut|kat|ghis)\s+gaya|karwana\s+(?:hai|padega|chahiye)|badalna\s+(?:hai|padega)|(?:kharab|khatam|kharaab|damage|damaged|broken|worn|loose|badal(?:na|do)?|badlisu|haaku|haku|maadu|madu|taka|lava|podu|maathu|lagao|laga(?:\s+do)?|daal(?:o|\s+do)?|pettu|petteseyi|veseyi|veyyi|marcheyi|marchali|kavali|poyindi|chahiye|replace|change|needed|new)\s*(?:hai|ho\s+gaya)?|ka|ke|ki|for|at|rs\.?|₹|charge|is|:|=)?\s*(?:₹|rs\.?)?\s*(\d{2,4})\b(?:\s*(?:ka|rs\.?|rupaye|rupees|\/-))?/i,
   )
   const beforePriceMatch = beforeSlice.match(/(?:₹|rs\.?)?\s*(\d{2,4})\s*(?:ka|ke|ki|wala|wali)?\s*$/i)
 

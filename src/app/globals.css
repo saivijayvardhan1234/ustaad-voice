@@ -171,3 +171,48 @@
   .toast{bottom:188px}
   .live-transcript-tray{bottom:164px;width:calc(100% - 20px);padding:9px 11px}
 }
+
+/* Multi-bay horizontal accordion overflow guard, scrollable ledger, inline customer/deadline & confirm bar */
+.bay-scroll-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 8px}
+.bay-count-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid #d5d0c2;border-radius:14px;background:#fffef9;color:#4a4b45;font:700 9px var(--mono)}
+.bay-scroll-arrows{display:inline-flex;align-items:center;gap:6px}
+.bay-scroll-arrows button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:1.5px solid #242522;border-radius:8px;background:#fffef9;color:#171817;box-shadow:0 2px 0 #24252222}
+.bay-scroll-arrows button:hover{border-color:#eb6b1d;color:#eb6b1d}
+
+@media(min-width:761px){
+  .bay-accordion{overflow-x:auto;overflow-y:visible;scroll-behavior:smooth;padding-bottom:10px;scrollbar-width:thin;scrollbar-color:#c9c4b5 transparent}
+  .bay-accordion::-webkit-scrollbar{height:6px}
+  .bay-accordion::-webkit-scrollbar-thumb{background:#c9c4b5;border-radius:4px}
+  .bay-card{height:auto;min-height:338px;align-self:stretch}
+  .bay-card.expanded{min-width:650px;flex:1 0 650px}
+  .bay-card.parts-bay.expanded{min-width:560px;flex:1 0 560px}
+  .bay-card.collapsed{min-width:132px;flex:0 0 132px}
+  .expanded-bay{height:calc(100% - 30px)}
+}
+
+.vehicle-row{flex-wrap:wrap;gap:6px 8px}
+.vehicle-model-name{font-size:11px;font-weight:700;color:#171817;white-space:nowrap}
+.bay-name-pill,.bay-deadline-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid #d9d5c8;border-radius:14px;background:#fff;color:#5f605b;font:9px var(--mono)}
+.bay-name-input{width:92px;border:0;outline:0;background:transparent;color:#171817;font:600 10px Arial,Helvetica,sans-serif;padding:0}
+.bay-deadline-pill svg{flex-shrink:0;color:#b3652f}
+.bay-deadline-pill input{width:84px;border:0;outline:0;background:transparent;color:#171817;font:600 9px var(--mono);padding:0}
+
+.slip-rows{min-height:145px;max-height:245px;overflow-y:auto;padding-right:3px}
+.memory-note{padding:6px 8px;margin:0 0 6px;font-size:8.5px;white-space:nowrap;overflow:hidden}
+.memory-note span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.rearm-mic-btn{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 10px;border:1px solid #d98245;border-radius:16px;background:#fff4e6;color:#9d471d;font-size:9px;font-weight:700;white-space:nowrap}
+.rearm-mic-btn:hover{border-color:#eb6b1d;background:#ffe7d1}
+
+.voice-confirm-bar{position:fixed;z-index:9;left:50%;bottom:96px;transform:translateX(-50%);width:min(760px,calc(100% - 48px));padding:10px 14px;border:1.5px solid #242522;border-radius:12px;background:#fffef9;color:#171817;box-shadow:0 4px 0 #24252224,0 14px 28px #17181726;display:flex;align-items:center;justify-content:space-between;gap:12px;animation:toastIn .16s ease-out}
+.voice-confirm-bar.with-tray{bottom:238px}
+.voice-confirm-copy{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.voice-confirm-badge{align-self:flex-start;padding:2px 6px;border-radius:4px;background:#ffe3a4;color:#75521d;font:700 8px var(--mono);letter-spacing:.4px}
+.voice-confirm-copy strong{font-size:12px;color:#171817;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.voice-confirm-copy small{font-size:9px;color:#5f605b}
+.voice-confirm-actions{display:flex;align-items:center;gap:7px;flex-shrink:0}
+@media(max-width:760px){
+  .voice-confirm-bar{bottom:164px;width:calc(100% - 20px);flex-wrap:wrap;padding:9px 11px}
+  .voice-confirm-bar.with-tray{bottom:300px}
+  .voice-confirm-copy strong{white-space:normal}
+}

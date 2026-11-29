@@ -55,6 +55,22 @@ export type ParsedVoiceResult =
       summary: string
     }
   | {
+      intent: 'SET_CUSTOMER_NAME'
+      customerName: string
+      plate?: string
+      confidence: 'high'
+      spokenReply: string
+      summary: string
+    }
+  | {
+      intent: 'SET_DEADLINE'
+      deadline: string
+      plate?: string
+      confidence: 'high'
+      spokenReply: string
+      summary: string
+    }
+  | {
       intent: 'CREATE_JOB_CARD'
       plate: string
       vehicleModel: string
@@ -85,6 +101,9 @@ export type ParsedVoiceResult =
       intent: 'REMOVE_ITEM'
       targetName: string
       plate?: string
+      modelQuery?: string
+      customerQuery?: string
+      explicitTarget?: boolean
       confidence: VoiceConfidence
       spokenReply: string
       summary: string
@@ -109,6 +128,9 @@ export type ParsedVoiceResult =
       intent: 'WORKFLOW_ACTION'
       action: 'SEND_ESTIMATE' | 'APPROVE_ESTIMATE' | 'MARK_PAID'
       plate?: string
+      modelQuery?: string
+      customerQuery?: string
+      explicitTarget?: boolean
       confidence: VoiceConfidence
       spokenReply: string
       summary: string
@@ -125,9 +147,9 @@ export type ParsedVoiceResult =
       summary: string
     }
 
-// Navigation tab regex — matches Hinglish / Telugu / English tab commands
+// Navigation tab regex — matches Hinglish / Telugu / Kannada / Hindi / English tab commands
 const NAVIGATE_TAB_REGEX =
-  /(?:\b(?:admin(?:\s+(?:panel|settings?|page|tab))?|shop\s+settings?|settings?|garage\s+memory|memory\s+(?:tab|vault|page|open|kholo|karo|cheyyi|choodu|chudu|jao)|(?:go\s+to|switch\s+to|open|show|kholo|dikhao|choodu|chudu|chupinchu)\s+(?:garage\s+memory|memory|parts\s+runner|stock|voice\s+log|activity\s+log|workshop(?:\s+floor)?|admin|settings?)|parts\s+runner(?:\s+(?:open|kholo|karo|cheyyi|tab))?|parts\s+tab|stock\s+(?:panel|table|tab|open|kholo|cheyyi|dikhao)|voice\s+log(?:\s+(?:open|kholo|karo|cheyyi))?|activity\s+log|workshop\s+floor|workshop(?:\s+(?:open|kholo|karo|cheyyi|tab))?|floor\s+(?:open|kholo|karo|cheyyi))\b|వర్క్‌షాప్|పార్ట్స్\s*రన్నర్|గ్యారేజ్\s*మెమరీ)/i
+  /(?:\b(?:admin(?:\s+(?:panel|settings?|page|tab))?|shop\s+settings?|settings?|garage\s+memory|memory\s+(?:tab|vault|page|open|kholo|karo|cheyyi|choodu|chudu|torisu|thorisu|torsi|nodu|jao)|history\s+(?:torisu|thorisu|torsi|kholo|tab|vault)|(?:go\s+to|switch\s+to|open|show|kholo|dikhao|choodu|chudu|chupinchu|torisu|thorisu|torsi)\s+(?:garage\s+memory|memory|history|parts\s+runner|stock|voice\s+log|activity\s+log|workshop(?:\s+floor)?|admin|settings?)|parts\s+runner(?:\s+(?:open|kholo|karo|cheyyi|torisu|tab))?|parts\s+tab|stock\s+(?:panel|table|tab|open|kholo|cheyyi|dikhao|torisu)|voice\s+log(?:\s+(?:open|kholo|karo|cheyyi|torisu))?|activity\s+log|workshop\s+floor|workshop(?:\s+(?:open|kholo|karo|cheyyi|tab))?|floor\s+(?:open|kholo|karo|cheyyi))\b|వర్క్‌షాప్|పార్ట్స్\s*రన్నర్|గ్యారేజ్\s*మెమరీ)/i
 
 // Pure ordinal words (safe even before "di", "history", etc.) and cardinal words (require bay/bike/card/number context)
 const PURE_ORDINAL_MAP: Record<string, number> = {
@@ -157,7 +179,7 @@ const SELECT_BAY_REGEX = new RegExp(
 const SELECT_LAST_BAY_REGEX =
   /\b(?:last|latest|aakhri|akhri)\s+(?:bay|card|bike|wala|waala|wali|history|record)\b/i
 const BAY_NAV_VERB_REGEX =
-  /\b(?:open|go\s+to|switch\s+to|kholo|karu|karo|select|batao|dikhao|show|chupinchu|history|past|previous|last\s+time|old|khata|cheyyi|choodu|chudu|bay|card|bike|memory|record|records)\b/i
+  /\b(?:open|go\s+to|switch\s+to|kholo|karu|karo|select|batao|dikhao|show|chupinchu|torisu|thorisu|torsi|nodu|history|past|previous|last\s+time|old|khata|cheyyi|choodu|chudu|bay|card|bike|memory|record|records)\b/i
 const SHOW_HISTORY_IN_BAY =
   /\b(?:history|service\s+history|past|previous|last\s+time|old|pichli\s+baar|pichla|purana|records?|khata|vault|memory|mundu)\b/i
 
@@ -171,19 +193,19 @@ const ORDER_PARTS_REGEX =
   /(?:\b(?:shop\s+se\s+mangwa\w*|mangwa\w*|order\s+from\s+shop|parts\s+runner|out\s+of\s+stock|dukhan\s+se|dukaan\s+se|shop\s+nunchi|shop\s+lo\s+teesukura|market\s+se|order\s+karo)\b|షాప్\s*నుంచి)/i
 
 const RECALL_HISTORY_REGEX =
-  /(?:\b(?:pichli\s+baar|pichla|last\s+time(?:\s+em\s+chesam)?|history|memory|oil\s+kab|mundu(?:\s+em)?|record|khata|purana|previous|past|kab\s+badla|kab\s+hua)\b|హిస్టరీ)/i
+  /(?:\b(?:pichli\s+baar|pichla|last\s+time(?:\s+em\s+chesam)?|history|memory|oil\s+kab|mundu(?:\s+em)?|record|khata|purana|previous|past|kab\s+badla|kab\s+hua|torisu|thorisu|torsi)\b|హిస్టరీ)/i
 
 const REMOVE_ITEM_REGEX =
-  /(?:\b(?:hata\s+do|hatado|hatao|remove|nikal\s+do|nikaldo|nikalo|cancel|delete|teeseyi|teesei|theesey|drop)\b|తీయండి|తీసేయండి)/i
+  /(?:\b(?:hata\s+do|hatado|hatao|remove|nikal\s+do|nikaldo|nikalo|galti\s+se|mat\s+lagao|cancel|delete|teeseyi|teesei|theesey|tegiyiri|tegi|drop)\b|తీయండి|తీసేయండి|निकाल\s*दो|हटा\s*दो)/i
 
 const CREATE_CUE_REGEX =
   /\b(?:naya card|new card|new job|create|banao|bana do|entry karo|open bay)\b/i
 
 const MARK_PAID_REGEX =
-  /(?:^paid[.!?…]*$|(?:\b(?:pe\s+kar\s+diy[ae]|pe\s+kar\s+do|pe\s+kardiya|pay\s+kar\s+diy[ae]|pay\s+kardiye|pay\s+kardiya|pay\s+kar\s+do|paid\s+kar\s+do|paid\s+ho\s+gaya|mark(?:ed)?\s+paid|payment\s+done|payment\s+received|payment\s+ho\s+gaya|settled|cleared|cash\s+received|upi\s+done|gpay\s+done|phonepe\s+done|paytm\s+done|paisa\s+aa\s+gaya|paise\s+aa\s+gaye|paise\s+mil\s+gaye|paise\s+de\s+diye|paisa\s+de\s+diya|hisab\s+clear|hisaab\s+clear|bill\s+paid|bill\s+clear|bill\s+zala|kaasu\s+kuduthutan|paisa\s+aaya|dabbulu\s+ichadu|dabbulu\s+ichaadu|paisalu\s+ichadu|dabbulu\s+vachayi|dabbulu\s+vachaayi|pay\s+chesadu|pay\s+chesaadu|payment\s+aipoyindi|payment\s+ayipoyindi|bill\s+kattesadu|bill\s+kattesaadu|bill\s+kattaru)\b|పేమెంట్\s*అయిపోయింది|డబ్బులు\s*ఇచ్చాడు|పేమెంట్\s*అయ్యింది|బిల్\s*కట్టేశాడు))/i
+  /(?:^paid[.!?…]*$|(?:\b(?:pe\s+kar\s+diy[ae]|pe\s+kar\s+do|pe\s+kardiya|pay\s+kar\s+diy[ae]|pay\s+kardiye|pay\s+kardiya|pay\s+kar\s+do|paid\s+kar\s+do|paid\s+ho\s+gaya|mark(?:ed)?\s+paid|payment\s+done|payment\s+received|payment\s+ho\s+gaya|payment\s+(?:aythu|aaythu)|settled|cleared|cash\s+received|upi\s+done|gpay\s+done|gpay\s+se(?:\s+bhej\s+diya|\s+kiya)?|phonepe\s+(?:done|se|chesadu|chesaadu|aythu)|paytm\s+(?:done|se)|paise\s+bhej\s+diye|paisa\s+bhej\s+diya|bhej\s+diye|paisa\s+aa\s+gaya|paise\s+aa\s+gaye|paise\s+mil\s+gaye|paise\s+de\s+diye|paisa\s+de\s+diya|hisab\s+clear|hisaab\s+clear|bill\s+paid|bill\s+clear|bill\s+band(?:\s+karo|\s+kar\s+do)?|bill\s+close(?:\s+madu|\s+maadu)?|bill\s+(?:aythu|aaythu)|bill\s+zala|kaasu\s+kuduthutan|duddu\s+(?:kotru|kottaru)|paisa\s+aaya|dabbulu\s+ichadu|dabbulu\s+ichaadu|paisalu\s+ichadu|dabbulu\s+vachayi|dabbulu\s+vachaayi|pay\s+chesadu|pay\s+chesaadu|payment\s+aipoyindi|payment\s+ayipoyindi|bill\s+kattesadu|bill\s+kattesaadu|bill\s+kattaru)\b|పేమెంట్\s*అయిపోయింది|డబ్బులు\s*ఇచ్చాడు|పేమెంట్\s*అయ్యింది|బిల్\s*కట్టేశాడు|बिल\s*बंद(?:\s*करो)?|पैसे\s*भेज\s*दिए|पैसा\s*मिल\s*गया))/i
 
 const APPROVE_ESTIMATE_REGEX =
-  /(?:\b(?:approve|approved|confirm|confirmed|customer\s+agreed|customer\s+said\s+yes|customer\s+approved|ok\s+bol\s+diya|ok\s+kar\s+diya|haan\s+bol\s+diya|manzoor|approve\s+chesadu|approve\s+chesaadu|ok\s+cheppadu|ok\s+cheppaadu)\b|సరే\s*చెప్పాడు|అప్రూవ్)/i
+  /(?:\b(?:approve|approved|confirm|confirmed|customer\s+agreed|customer\s+said\s+yes|customer\s+approved|ok\s+bol\s+diya|ok\s+bola|ok\s+kar\s+diya|phone\s+pe\s+ok(?:\s+bola)?|haan\s+bol\s+diya|manzoor|theek\s+hai|thik\s+hai|kaam\s+shuru(?:\s+kar\s+do)?|shuru\s+kar\s+do|start\s+work|go\s+ahead|chalu\s+karo|pani\s+start\s+cheyyi|sare\s+chesey|kelsa\s+start\s+madu|start\s+madu|sari|approve\s+chesadu|approve\s+chesaadu|ok\s+cheppadu|ok\s+cheppaadu)\b|సరే\s*చెప్పాడు|అప్రూవ్)/i
 
 const SEND_ESTIMATE_REGEX =
   /(?:\b(?:send\s+estimate|customer\s+ko\s+bhejo|whatsapp\s+bhejo|estimate\s+bhejo|whatsapp\s+estimate|estimate\s+send|bill\s+bhejo|whatsapp\s+pampu|bill\s+pampu|estimate\s+pampu)\b|వాట్సాప్\s*పంపు|బిల్\s*పంపు)/i
@@ -191,40 +213,116 @@ const SEND_ESTIMATE_REGEX =
 function hasCardFlagSignal(text: string): boolean {
   const hasPriceCue = /₹|\b(?:rs\.?|rupees?|rupaye)\b|\d+/i.test(text)
   const hasHardwareNoun =
-    /\b(?:change|replace|bracket|part|nut|bolt|wire|cable|brake|oil|clutch|plug|filter|chain|shoe|pad|bulb|horn|battery|tyre|tire|tube|mirror|relay|gasket|shocker|bearing)\b/i.test(
+    /\b(?:change|replace|bracket|part|nut|bolt|wire|cable|brake|oil|clutch|plug|filter|chain|shoe|pad|bulb|horn|battery|tyre|tire|tube|mirror|relay|gasket|shocker|bearing|grip|welding|seat)\b/i.test(
       text,
-    ) || /(?:ఆయిల్|బ్రేక్|క్లచ్|ప్లగ్|చైన్|బ్యాటరీ|పంక్చర్)/.test(text)
+    ) ||
+    /(?:ఆయిల్|బ్రేక్|క్లచ్|ప్లగ్|చైన్|బ్యాటరీ|పంక్చర్)/.test(text) ||
+    /(?:हॉर्न|मिरर|आईना|शीशा|बैटरी|स्पार्क|क्लच|ब्रेक|ऑयल|चेन|फिल्टर|बल्ब|पंचर)/.test(text)
   return hasPriceCue || hasHardwareNoun
 }
 
 function extractFullPlate(text: string): string | null {
   const match = text
     .toUpperCase()
-    .match(/\b([A-Z]{2})\s*[-]?\s*(\d{1,2})\s*(?:[-]?\s*([A-Z]{1,3}))?\s*[-]?\s*(\d{4})\b/)
+    .match(/\b([A-Z]{2})\s*[-]?\s*(\d{1,2})\s*(?:[-]?\s*([A-Z]{1,3}))?\s*[-]?\s*(?:(\d{4})|(\d{2})\s+(\d{2}))\b/)
   if (!match) return null
   const state = match[1]
   const rto = match[2].padStart(2, '0')
   const series = match[3] ? ` ${match[3]}` : ''
-  const digits = match[4]
+  const digits = match[4] ?? `${match[5]}${match[6]}`
   return `${state} ${rto}${series} ${digits}`
 }
 
 function extractFourDigits(text: string): string | null {
-  const cleaned = text.replace(/\b(?:10w-?30|20w-?50|10w-?40|202\d)\b/gi, ' ')
+  const cleaned = text
+    .replace(/\b(?:10w-?30|20w-?50|10w-?40|202\d)\b/gi, ' ')
+    .replace(/(?:₹|rs\.?|rupees?|rupaye|rupayalu)\s*\d{2,5}/gi, ' ')
+    .replace(/\b\d{2,5}\s*(?:rs\.?|rupees?|rupaye|rupayalu|baje|pm|am|ghante|hrs?|gante)\b/gi, ' ')
+    .replace(/\b(?:labour|labor|rate|price|amount|bill|total|cost|charge|pettu)\s*(?:is|of|hai|:)?\s*\d{2,5}\b/gi, ' ')
   const match = cleaned.match(/\b(\d{4})\b/)
-  return match ? match[1] : null
+  if (!match) return null
+  const digits = match[1]
+  const hasPlateContext =
+    detectVehicleModel(text) !== null ||
+    /\b(?:plate|number|no\.?|bay|card|bike|scooter|scooty|auto|naya|new|history|memory|khata|purana|bill|paid|approve|estimate|hata|remove)\b/i.test(
+      text,
+    )
+  if (!hasPlateContext) return null
+  const beforeDigits = cleaned.slice(0, match.index ?? 0)
+  // Avoid mistaking a big standalone part price ("clutch plate 1200") for a plate
+  const trailingWord = beforeDigits.trim().split(/\s+/).pop()?.toLowerCase() ?? ''
+  const looksLikeRoundPrice = Number.parseInt(digits, 10) % 50 === 0
+  if (
+    looksLikeRoundPrice &&
+    /(?:oil|pad|shoe|clutch|plug|filter|chain|battery|bulb|horn|mirror|tyre|tube|labour|labor|grip|welding|stitching|cover)/.test(
+      trailingWord,
+    )
+  ) {
+    return null
+  }
+  return digits
 }
 
 function cleanCustomName(raw: string): string {
   return raw
     .replace(
-      /\b(?:uh+|um+|hmm+|khrr+|shhh+|maybe|shayad|rupees|rupaye|rupayalu|rs\.?|add\s+karo|add\s+cheyyi|add|put|include|install|replace|change|need|needs|broken|damaged|worn|new|daal\s+do|daal|dal|laga\s+do|laga|lagao|badal\s+do|badal|badla|taka|lava|podu|maathu|veyyi|veseyi|pettu|petteseyi|marchali|marchu|marcheyi|kavali|poyindi|chahiye|khatam|toot\s+gaya|jal\s+gaya|kharab|karo|kar\s+do|cheyyi|daalo|jodo|extra|remove|hata\s+do|nikal\s+do|teeseyi|please|bhai)\b/gi,
+      /\b(?:uh+|um+|hmm+|khrr+|shhh+|maybe|shayad|rupees|rupaye|rupayalu|rs\.?|add\s+karo|add\s+cheyyi|add|put|include|install|replace|change|need|needs|broken|damaged|worn|new|daal\s+do|daal|dal|laga\s+do|laga|lagao|badal\s+do|badal|badalna|badlisu|badla|taka|lava|podu|maathu|veyyi|veseyi|pettu|petteseyi|marchali|marchu|marchi|marcheyi|kavali|poyindi|chahiye|khatam|toot\s+gaya|jal\s+gaya|kharab|karo|kar\s+do|cheyyi|madu|maadu|haaku|haku|daalo|jodo|extra|remove|hata\s+do|nikal\s+do|teeseyi|tegiyiri|tegi|please|bhai|arey|arre|yaar|aur|hai|ka|ki|ke|ko|se|mein|par|pe)\b/gi,
       ' ',
     )
+    .replace(/(?:लगाओ|बदलो|खराब|है|और|डालो|करो)/g, ' ')
     .replace(/₹|\d+/g, ' ')
-    .replace(/[.?…!]+/g, ' ')
+    .replace(/[.?…!,]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+function extractCustomerName(text: string): string | null {
+  const match = text.match(
+    /(?:\b(?:customer(?:\s+ka)?\s+naam|customer\s+name|naam|name|peru|hesaru)\b(?:\s+(?:is|hai|rakho|set\s+karo|karo|pettu|madu|idi))?\s*[:=-]?\s*)([A-Za-z][A-Za-z\s]{1,28}?)(?=\s*(?:\b(?:rakho|set\s+karo|karo|pettu|madu|hai|is)\b|[,.!?]|$))/i,
+  )
+  if (!match?.[1]) return null
+  const cleaned = match[1]
+    .replace(/\b(?:is|hai|rakho|set|karo|pettu|madu|customer)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (cleaned.length < 2) return null
+  return cleaned
+    .split(/\s+/)
+    .map((w) => `${w.charAt(0).toUpperCase()}${w.slice(1)}`)
+    .join(' ')
+}
+
+function extractDeadline(text: string): string | null {
+  const durMatch = text.match(
+    /\b(\d{1,2})\s*(?:ghante|hours?|hrs?|gante)\s*(?:mein|me|lo|olage|tak|tk)?\b/i,
+  )
+  if (durMatch) {
+    return `In ${durMatch[1]} hrs`
+  }
+  const periodTimeMatch = text.match(
+    /\b(kal\s+subah|kal\s+shaam|kal\s+sham|repu\s+morning|repu\s+evening|repu|kal|shaam|sham|evening|sanje|subah|morning|aaj|today|tomorrow)?\s*(\d{1,2}(?::\d{2})?)\s*(?:(am|pm)|(baje|o'clock|gante))\b/i,
+  )
+  if (periodTimeMatch) {
+    const periodRaw = (periodTimeMatch[1] ?? '').toLowerCase()
+    const timeToken = periodTimeMatch[2]
+    const ampm = periodTimeMatch[3]?.toUpperCase()
+    const isTomorrow = /(?:kal|repu|tomorrow)/.test(periodRaw)
+    const isEvening = /(?:shaam|sham|evening|sanje)/.test(periodRaw)
+    const isMorning = /(?:subah|morning)/.test(periodRaw)
+    const dayPrefix = isTomorrow ? 'Tomorrow' : 'Today'
+    const resolvedPeriod = ampm ?? (isEvening ? 'PM' : isMorning ? 'AM' : 'PM')
+    const formattedTime = timeToken.includes(':') ? timeToken : `${timeToken}:00`
+    return `${dayPrefix} ${formattedTime} ${resolvedPeriod}`
+  }
+  const keywordTimeMatch = text.match(
+    /\b(?:deadline|delivery(?:\s+time)?|ready(?:\s+by)?|deliver(?:\s+by)?)\s*(?:is|hai|at|by|ko|par|:)?\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b/i,
+  )
+  if (keywordTimeMatch) {
+    const rawTime = keywordTimeMatch[1].trim()
+    const hasAmPm = /(?:am|pm)/i.test(rawTime)
+    return `Today ${hasAmPm ? rawTime.toUpperCase() : `${rawTime}:00 PM`}`
+  }
+  return null
 }
 
 function extractCustomerPhone(text: string): string | null {
@@ -260,9 +358,9 @@ export function parseVoiceCommand(
       suggestedName: 'Unclear voice note',
       suggestedPrice: 50,
       shouldFlagOnCard: false,
-      clarificationPrompt: 'Awaz clear nahi aayi — price ya part dobara bolo?',
+      clarificationPrompt: 'Didn’t catch a garage command — say a bike, part, price, or tab name',
       confidence: 'low',
-      spokenReply: 'Awaz clear nahi aayi — price ya part dobara bolo?',
+      spokenReply: 'Didn’t catch a garage command — say a bike, part, price, or tab name',
       summary: 'Empty or too-short voice input',
     }
   }
@@ -274,6 +372,12 @@ export function parseVoiceCommand(
   const matchedParts = findCatalogParts(trimmed, liveStock)
   const vehicle = detectVehicleModel(trimmed)
   const shouldFlagOnCard = hasCardFlagSignal(trimmed)
+  const matchedCustomer = activeCustomerNames.find((fullName) => {
+    const tokens = fullName.toLowerCase().split(/\s+/).filter((t) => t.length >= 3)
+    return tokens.some((tok) =>
+      new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(trimmed),
+    )
+  })
 
   // 0. Customer phone assignment (must come BEFORE absurdNumberMatch guard!)
   const customerPhone = extractCustomerPhone(trimmed)
@@ -313,7 +417,7 @@ export function parseVoiceCommand(
       tab = 'parts'; tabLabel = 'Parts Runner'
     } else if (/voice\s*log|activity\s*log|\blog\b/i.test(lower)) {
       tab = 'log'; tabLabel = 'Voice Log'
-    } else if (/garage\s*memory|\bmemory\b|\bvault\b|గ్యారేజ్/i.test(lower)) {
+    } else if (/garage\s*memory|\bmemory\b|\bvault\b|\bhistory\b|గ్యారేజ్/i.test(lower)) {
       tab = 'memory'; tabLabel = 'Garage Memory'
     } else if (/workshop|floor|వర్క్/i.test(lower)) {
       tab = 'floor'; tabLabel = 'Workshop Floor'
@@ -375,10 +479,6 @@ export function parseVoiceCommand(
   }
 
   // 0c. Plate, bike-model, or customer-targeted bay/history select
-  const matchedCustomer = activeCustomerNames.find((fullName) => {
-    const tokens = fullName.toLowerCase().split(/\s+/).filter((t) => t.length >= 3)
-    return tokens.some((tok) => new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(trimmed))
-  })
   if (
     (fourDigits || fullPlate || vehicle || matchedCustomer) &&
     BAY_NAV_VERB_REGEX.test(trimmed) &&
@@ -419,6 +519,40 @@ export function parseVoiceCommand(
         spokenReply: `${matchedCustomer} ki bike ${showHistory ? 'history ke saath ' : ''}open kar di.`,
         summary: `Select ${matchedCustomer}${showHistory ? ' + history' : ''}`,
       }
+    }
+  }
+
+  // 0d. Customer name or delivery deadline assignment
+  const customerNameCandidate = extractCustomerName(trimmed)
+  if (customerNameCandidate && matchedParts.length === 0 && !MARK_PAID_REGEX.test(normalized)) {
+    const plateRef = fullPlate ?? fourDigits ?? activePlate
+    return {
+      intent: 'SET_CUSTOMER_NAME',
+      customerName: customerNameCandidate,
+      plate: plateRef,
+      confidence: 'high',
+      spokenReply: `Customer naam ${customerNameCandidate} update kar diya.`,
+      summary: `Customer: ${customerNameCandidate}${plateRef ? ` · ${plateRef}` : ''}`,
+    }
+  }
+
+  const deadlineCandidate = extractDeadline(trimmed)
+  if (
+    deadlineCandidate &&
+    matchedParts.length === 0 &&
+    !CREATE_CUE_REGEX.test(normalized) &&
+    /\b(?:deadline|delivery|ready(?:\s+by)?|deliver(?:\s+by)?|dena\s+hai|dena|ivvali|kodu|baje|o'clock|ghante|hours?|hrs?|gante|shaam|sham|subah|sanje)\b/i.test(
+      normalized,
+    )
+  ) {
+    const plateRef = fullPlate ?? fourDigits ?? activePlate
+    return {
+      intent: 'SET_DEADLINE',
+      deadline: deadlineCandidate,
+      plate: plateRef,
+      confidence: 'high',
+      spokenReply: `Delivery deadline ${deadlineCandidate} set kar diya.`,
+      summary: `Deadline: ${deadlineCandidate}${plateRef ? ` · ${plateRef}` : ''}`,
     }
   }
 
@@ -469,30 +603,41 @@ export function parseVoiceCommand(
   }
 
   // 2. Workflow actions (Mark Paid / Approve Estimate / Send Estimate)
+  const explicitWorkflowTarget = Boolean(fullPlate || fourDigits || vehicle || matchedCustomer)
   if (MARK_PAID_REGEX.test(normalized)) {
     const plateRef = fullPlate ?? fourDigits ?? activePlate
     return {
       intent: 'WORKFLOW_ACTION',
       action: 'MARK_PAID',
       plate: plateRef,
+      modelQuery: vehicle?.model,
+      customerQuery: matchedCustomer,
+      explicitTarget: explicitWorkflowTarget,
       confidence: 'high',
       spokenReply: `Payment mark ho gaya${plateRef ? ` ${plateRef} ke liye` : ''}.`,
-      summary: `Payment settled${plateRef ? ` · ${plateRef}` : ''}`,
+      summary: `Payment settled${matchedCustomer ? ` · ${matchedCustomer}` : plateRef ? ` · ${plateRef}` : ''}`,
     }
   }
 
   if (
     APPROVE_ESTIMATE_REGEX.test(normalized) &&
-    !/\b(?:needs?\s+approval|approval\s+chahiye|add|jal\s+gaya|lagao)\b/i.test(normalized)
+    !/\b(?:needs?\s+approval|approval\s+chahiye|add|jal\s+gaya|lagao)\b/i.test(normalized) &&
+    (matchedParts.length === 0 ||
+      /\b(?:approve|approved|customer|estimate|quote|kaam\s+shuru|shuru\s+kar|start\s+work|kelsa\s+start|pani\s+start|ok\s+bol|ok\s+bola|haan\s+bol|manzoor)\b/i.test(
+        normalized,
+      ))
   ) {
     const plateRef = fullPlate ?? fourDigits ?? activePlate
     return {
       intent: 'WORKFLOW_ACTION',
       action: 'APPROVE_ESTIMATE',
       plate: plateRef,
+      modelQuery: vehicle?.model,
+      customerQuery: matchedCustomer,
+      explicitTarget: explicitWorkflowTarget,
       confidence: 'high',
       spokenReply: `Estimate approve ho gaya${plateRef ? ` ${plateRef} ke liye` : ''}. UPI bill ready hai.`,
-      summary: `Estimate approved${plateRef ? ` · ${plateRef}` : ''}`,
+      summary: `Estimate approved${matchedCustomer ? ` · ${matchedCustomer}` : plateRef ? ` · ${plateRef}` : ''}`,
     }
   }
 
@@ -502,6 +647,9 @@ export function parseVoiceCommand(
       intent: 'WORKFLOW_ACTION',
       action: 'SEND_ESTIMATE',
       plate: plateRef,
+      modelQuery: vehicle?.model,
+      customerQuery: matchedCustomer,
+      explicitTarget: explicitWorkflowTarget,
       confidence: 'high',
       spokenReply: `WhatsApp estimate bhej diya${plateRef ? ` ${plateRef} customer ko` : ''}.`,
       summary: `WhatsApp estimate sent${plateRef ? ` · ${plateRef}` : ''}`,
@@ -520,7 +668,7 @@ export function parseVoiceCommand(
     }
   }
 
-  // 4. Inline Price Correction (e.g. "350 nahi 450", "350 kadu 450 cheyyi", "make it 450", "change to 450", "350 to 450", "labour 450")
+  // 4. Inline Price Correction match detection (checked against REMOVE_ITEM priority below)
   const twoNumberFixMatch = normalized.match(
     /\b(\d{2,4})\s*(?:nahi|nai|nahin|na|kadu|kaadu|ko|se|to|->|→)\s*(?:[a-z]+\s+){0,3}(\d{2,4})\b/i,
   )
@@ -543,24 +691,66 @@ export function parseVoiceCommand(
   const cheyyiFixMatch = normalized.match(
     /(?:\b(\d{2,4})\s*(?:karo|kardo|kar\s+do|cheyyi|pettu|marchu|marchali)\b|(\d{2,4})\s*(?:చెయ్యి|పెట్టు|మార్చాలి))/i,
   )
+  const hasExplicitTwoNumberFix = Boolean(
+    twoNumberFixMatch || teluguTwoNumberMatch || notOldNewMatch || insteadOfMatch || insteadPrefixMatch,
+  )
 
-  if (
-    twoNumberFixMatch ||
-    teluguTwoNumberMatch ||
-    notOldNewMatch ||
-    insteadOfMatch ||
-    insteadPrefixMatch ||
-    makeItFixMatch ||
+  // 5. Remove Item BEFORE single-number price fix unless there is an explicit 2-number price correction
+  if (REMOVE_ITEM_REGEX.test(normalized) && !hasExplicitTwoNumberFix) {
+    const cleanedTarget = cleanCustomName(trimmed)
+    const hasLabourWord = /\b(?:labour|labor|service|charge|rattle|noise)\b/i.test(normalized)
+    const matchingActiveItem =
+      cleanedTarget.length >= 3
+        ? activeItemNames.find((name) => {
+            const lowerName = name.toLowerCase()
+            const lowerTarget = cleanedTarget.toLowerCase()
+            return (
+              lowerName.includes(lowerTarget) ||
+              lowerTarget.includes(lowerName) ||
+              lowerTarget
+                .split(/\s+/)
+                .filter((w) => w.length >= 3)
+                .some((w) => lowerName.includes(w))
+            )
+          })
+        : undefined
+
+    const resolvedTarget =
+      matchedParts[0]?.part.name ??
+      (hasLabourWord ? 'labour' : matchingActiveItem)
+
+    if (resolvedTarget) {
+      return {
+        intent: 'REMOVE_ITEM',
+        targetName: resolvedTarget,
+        plate: targetPlate,
+        modelQuery: vehicle?.model,
+        customerQuery: matchedCustomer,
+        explicitTarget: explicitWorkflowTarget,
+        confidence: matchedParts.length > 0 || matchingActiveItem ? 'high' : 'medium',
+        spokenReply: `${resolvedTarget} job card se hata diya.`,
+        summary: `Removed ${resolvedTarget}${targetPlate ? ` · ${targetPlate}` : ''}`,
+      }
+    }
+  }
+
+  const hasSingleTargetFixCue =
     (/(?:\b(?:nahi|nai|nahin|kadu|kaadu|fix|update|change|set|make|karo|kardo|cheyyi|pettu|marchu|marchali|instead)\b|కాదు|చెయ్యి|పెట్టు|మార్చాలి)/i.test(
       normalized,
     ) &&
-      !/\b(?:add|jal gaya|kharab|extra|lagao|daalo|naya|veyyi|put|include|install|replace)\b/i.test(
+      matchedParts.length <= 1 &&
+      !/\b(?:add|jal gaya|kharab|extra|lagao|daalo|naya|veyyi|put|include|install|replace|tight|marchi|badlo|badalna|badlisu|haaku|haku|madu|maadu)\b/i.test(
         normalized,
       ) &&
       !/వెయ్యి/.test(normalized) &&
       (singleTargetFixMatch || cheyyiFixMatch) &&
       !CREATE_CUE_REGEX.test(normalized) &&
       !fullPlate)
+
+  if (
+    hasExplicitTwoNumberFix ||
+    makeItFixMatch ||
+    hasSingleTargetFixCue
   ) {
     const oldPrice = twoNumberFixMatch
       ? Number.parseInt(twoNumberFixMatch[1], 10)
@@ -610,42 +800,6 @@ export function parseVoiceCommand(
     }
   }
 
-  // 5. Remove Item (guarded: require an actual catalog part, labour keyword, or active card item match)
-  if (REMOVE_ITEM_REGEX.test(normalized)) {
-    const cleanedTarget = cleanCustomName(trimmed)
-    const hasLabourWord = /\b(?:labour|labor|service|charge|rattle|noise)\b/i.test(normalized)
-    const matchingActiveItem =
-      cleanedTarget.length >= 3
-        ? activeItemNames.find((name) => {
-            const lowerName = name.toLowerCase()
-            const lowerTarget = cleanedTarget.toLowerCase()
-            return (
-              lowerName.includes(lowerTarget) ||
-              lowerTarget.includes(lowerName) ||
-              lowerTarget
-                .split(/\s+/)
-                .filter((w) => w.length >= 3)
-                .some((w) => lowerName.includes(w))
-            )
-          })
-        : undefined
-
-    const resolvedTarget =
-      matchedParts[0]?.part.name ??
-      (hasLabourWord ? 'labour' : matchingActiveItem)
-
-    if (resolvedTarget) {
-      return {
-        intent: 'REMOVE_ITEM',
-        targetName: resolvedTarget,
-        plate: targetPlate,
-        confidence: matchedParts.length > 0 || matchingActiveItem ? 'high' : 'medium',
-        spokenReply: `${resolvedTarget} job card se hata diya.`,
-        summary: `Removed ${resolvedTarget}${targetPlate ? ` · ${targetPlate}` : ''}`,
-      }
-    }
-  }
-
   // 6. Create Job Card (full Indian plate OR 4-digit plate + vehicle/parts OR explicit create cue + vehicle)
   const hasExplicitCreate = CREATE_CUE_REGEX.test(normalized)
   const hasPlateAndContext = Boolean(fullPlate || (fourDigits && (vehicle || matchedParts.length > 0)))
@@ -654,39 +808,60 @@ export function parseVoiceCommand(
       fullPlate ?? (fourDigits ? `TS 09 ${fourDigits}` : 'TS 09 8877')
     const detectedVehicle = vehicle ?? { model: 'Two-Wheeler (General)', color: 'orange' as const }
 
-    const items: ParsedLineItem[] =
-      matchedParts.length > 0
-        ? matchedParts.map((m) => {
-            const resolvedPrice =
-              m.part.id === 'general-service-labour' && !m.hasExplicitPrice
-                ? defaultLabourRate
-                : m.price
-            const needsApproval =
-              APPROVAL_ADDON_REGEX.test(normalized) ||
-              (m.part.category === 'part' && resolvedPrice >= 500)
-            const stock =
-              ORDER_PARTS_REGEX.test(normalized) ||
-              Boolean(m.stockOut) ||
-              (liveStock ? false : Boolean(m.part.commonStockOrder))
-            return {
-              name: m.part.name,
-              detail: m.part.detail,
-              price: resolvedPrice,
-              category: m.part.category,
-              needsApproval,
-              stock: m.part.category === 'part' ? stock : false,
-            }
-          })
-        : [
-            {
-              name: 'General Service Labour',
-              detail: 'Created by voice command',
-              price: extractSpokenPrice(trimmed) ?? defaultLabourRate,
-              category: 'labour',
-              needsApproval: false,
-              stock: false,
-            },
-          ]
+    const items: ParsedLineItem[] = (() => {
+      if (matchedParts.length === 0) {
+        return [
+          {
+            name: 'General Service Labour',
+            detail: 'Created by voice command',
+            price: extractSpokenPrice(trimmed) ?? defaultLabourRate,
+            category: 'labour',
+            needsApproval: false,
+            stock: false,
+          },
+        ]
+      }
+      const trailingTotal = extractSpokenPrice(trimmed)
+      const shouldScaleToTrailing =
+        trailingTotal !== null &&
+        trailingTotal >= 10 &&
+        trailingTotal <= 15000 &&
+        matchedParts.every((m) => !m.hasExplicitPrice)
+      const basePrices = matchedParts.map((m) =>
+        m.part.id === 'general-service-labour' && !m.hasExplicitPrice
+          ? defaultLabourRate
+          : m.price,
+      )
+      const baseSum = basePrices.reduce((s, p) => s + p, 0)
+      let assigned = 0
+      return matchedParts.map((m, idx) => {
+        const resolvedPrice =
+          shouldScaleToTrailing && baseSum > 0
+            ? idx === matchedParts.length - 1
+              ? Math.max(10, trailingTotal! - assigned)
+              : (() => {
+                  const share = Math.max(10, Math.round((basePrices[idx] / baseSum) * trailingTotal!))
+                  assigned += share
+                  return share
+                })()
+            : basePrices[idx]
+        const needsApproval =
+          APPROVAL_ADDON_REGEX.test(normalized) ||
+          (m.part.category === 'part' && resolvedPrice >= 500)
+        const stock =
+          ORDER_PARTS_REGEX.test(normalized) ||
+          Boolean(m.stockOut) ||
+          (liveStock ? false : Boolean(m.part.commonStockOrder))
+        return {
+          name: m.part.name,
+          detail: m.part.detail,
+          price: resolvedPrice,
+          category: m.part.category,
+          needsApproval,
+          stock: m.part.category === 'part' ? stock : false,
+        }
+      })
+    })()
 
     return {
       intent: 'CREATE_JOB_CARD',
@@ -725,11 +900,30 @@ export function parseVoiceCommand(
   if (matchedParts.length > 0) {
     const isExplicitAddon = APPROVAL_ADDON_REGEX.test(normalized)
     const isOrderRequested = ORDER_PARTS_REGEX.test(normalized)
-    const items: ParsedLineItem[] = matchedParts.map((m) => {
+    const trailingTotal = extractSpokenPrice(trimmed)
+    const shouldScaleToTrailing =
+      trailingTotal !== null &&
+      trailingTotal >= 10 &&
+      trailingTotal <= 15000 &&
+      matchedParts.every((m) => !m.hasExplicitPrice)
+    const basePrices = matchedParts.map((m) =>
+      m.part.id === 'general-service-labour' && !m.hasExplicitPrice
+        ? defaultLabourRate
+        : m.price,
+    )
+    const baseSum = basePrices.reduce((s, p) => s + p, 0)
+    let assigned = 0
+    const items: ParsedLineItem[] = matchedParts.map((m, idx) => {
       const resolvedPrice =
-        m.part.id === 'general-service-labour' && !m.hasExplicitPrice
-          ? defaultLabourRate
-          : m.price
+        shouldScaleToTrailing && baseSum > 0
+          ? idx === matchedParts.length - 1
+            ? Math.max(10, trailingTotal! - assigned)
+            : (() => {
+                const share = Math.max(10, Math.round((basePrices[idx] / baseSum) * trailingTotal!))
+                assigned += share
+                return share
+              })()
+          : basePrices[idx]
       const needsApproval =
         isExplicitAddon || (m.part.category === 'part' && resolvedPrice >= 500)
       const stock =
@@ -757,16 +951,21 @@ export function parseVoiceCommand(
     }
   }
 
-  // Fallback custom add if user speaks a Pan-India add/replace verb with a numeric price
+  // Fallback custom add if user speaks an uncataloged repair + explicit price (with verb OR >= 2 descriptive words)
   const customPrice = extractSpokenPrice(trimmed)
   const customName = cleanCustomName(trimmed)
-  if (
-    (/(?:\b(?:add|add\s+cheyyi|put|include|install|replace|change|need|needs|broken|damaged|worn|new|daal\s+do|daal|dal|laga\s+do|laga|badal\s+do|badal|kar\s+do|karo|chahiye|khatam|toot\s+gaya|jal\s+gaya|kharab|taka|lava|podu|maathu|veyyi|veseyi|cheyyi|pettu|petteseyi|marchali|marchu|marcheyi|kavali|poyindi|lagao|daalo|jodo|extra)\b|వెయ్యి|వేయండి|మార్చాలి)/i.test(
+  const hasCustomAddVerb =
+    /(?:\b(?:add|add\s+cheyyi|put|include|install|replace|change|need|needs|broken|damaged|worn|new|daal\s+do|daal|dal|laga\s+do|laga|badal\s+do|badal|badalna|badlisu|kar\s+do|karo|madu|maadu|haaku|haku|chahiye|khatam|toot\s+gaya|jal\s+gaya|kharab|taka|lava|podu|maathu|veyyi|veseyi|cheyyi|pettu|petteseyi|marchali|marchu|marcheyi|kavali|poyindi|lagao|daalo|jodo|extra)\b|వెయ్యి|వేయండి|మార్చాలి)/i.test(
       normalized,
-    )) &&
+    )
+  const customWordCount = customName ? customName.split(/\s+/).filter(Boolean).length : 0
+  if (
     customPrice !== null &&
+    customPrice >= 20 &&
     customPrice <= 15000 &&
-    customName.length >= 2
+    customName.length >= 3 &&
+    !NOISE_MARKER_REGEX.test(trimmed) &&
+    (hasCustomAddVerb || customWordCount >= 2)
   ) {
     const formattedName = customName.charAt(0).toUpperCase() + customName.slice(1)
     const needsApproval = APPROVAL_ADDON_REGEX.test(normalized) || customPrice >= 500
@@ -775,7 +974,7 @@ export function parseVoiceCommand(
       items: [
         {
           name: formattedName,
-          detail: needsApproval ? 'Added mid-repair · Needs approval' : 'Voice custom item',
+          detail: needsApproval ? 'Added mid-repair · Needs approval' : 'Custom repair · Added by voice',
           price: customPrice,
           category: 'part',
           needsApproval,
@@ -798,9 +997,9 @@ export function parseVoiceCommand(
       : 'Unclear voice item',
     suggestedPrice: customPrice ?? 50,
     shouldFlagOnCard,
-    clarificationPrompt: `Voice note: “${trimmed}”`,
+    clarificationPrompt: 'Didn’t catch a garage command — say a bike, part, price, or tab name',
     confidence: 'low',
-    spokenReply: 'Awaz clear nahi aayi — price ya part dobara bolo?',
-    summary: `“${trimmed}” · Confirm Price?`,
+    spokenReply: 'Didn’t catch a garage command — say a bike, part, price, or tab name',
+    summary: `“${trimmed}” · Unrecognized command`,
   }
 }

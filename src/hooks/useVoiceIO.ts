@@ -17,9 +17,10 @@ const SILENCE_SUBMIT_MS = 4500
 const EMPTY_CAPTURE_TIMEOUT_MS = 7000
 
 const WAKE_WORD_REGEX =
-  /(?:\b(?:hey\s+ustaa?d|hello\s+ustaa?d|ustaa?d\s*ji|ustaa?d|o+staa?d|boss)\b|ఉస్తాద్\s*జీ|ఉస్తాద్జి|ఉస్తాద్)/i
+  /(?:\b(?:hey\s+ustaa?d|hello\s+ustaa?d|ustaa?d\s*ji|ustaa?d|o+staa?d|boss)\b|उस्ताद\s*जी|उस्ताद|ఉస్తాద్\s*జీ|ఉస్తాద్జి|ఉస్తాద్)/i
 
-const INSTANT_SUBMIT_REGEX = /\s+(?:ok\s+done|done|bas|save|send|bhejo)[.!?…]*$/i
+const INSTANT_SUBMIT_REGEX =
+  /(?:\s+(?:ok\s+done|done|bas|save|send|bhejo)|(?:^|\s)(?:डन|बस|सेव|हो\s+गया|డన్|బస్|అయిపోయింది))[.!?…।]*$/iu
 
 const subscribeNoop = () => () => {}
 const getSpeechSupportedSnapshot = () => getSpeechRecognitionCtor() !== null
@@ -92,6 +93,7 @@ export interface UseVoiceIOResult {
   stopListening: () => void
   cancelListening: () => void
   submitNow: () => void
+  rearmMic: () => void
   toggleListening: () => void
   toggleHandsFree: () => void
   speak: (text: string, langOverride?: string) => void
@@ -658,6 +660,49 @@ export function useVoiceIO({
     return cleanup
   }, [autoArm, isSupported, needsGestureUnlock])
 
+  // Windows mic contention recovery: when returning to tab (e.g. after Wispr Flow), cleanly re-arm standby if stopped
+  useEffect(() => {
+    if (!autoArm || !isSupported) return
+
+    const recoverOnReturn = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      if (
+        unmountedRef.current ||
+        !handsFreeRef.current ||
+        !unlockedRef.current ||
+        fatalErrorRef.current ||
+        isSpeakingTtsRef.current ||
+        pausedForTtsRef.current
+      ) {
+        return
+      }
+      if (!isRunningRef.current && !isStartingRef.current && !recognitionRef.current) {
+        rapidEndCountRef.current = 0
+        clearRestartTimeout()
+        restartTimeoutRef.current = window.setTimeout(() => {
+          restartTimeoutRef.current = null
+          if (
+            !unmountedRef.current &&
+            handsFreeRef.current &&
+            !isRunningRef.current &&
+            !isStartingRef.current &&
+            !isSpeakingTtsRef.current &&
+            !fatalErrorRef.current
+          ) {
+            startSessionRef.current('standby')
+          }
+        }, 260)
+      }
+    }
+
+    document.addEventListener('visibilitychange', recoverOnReturn)
+    window.addEventListener('focus', recoverOnReturn)
+    return () => {
+      document.removeEventListener('visibilitychange', recoverOnReturn)
+      window.removeEventListener('focus', recoverOnReturn)
+    }
+  }, [autoArm, clearRestartTimeout, isSupported])
+
   useEffect(() => {
     unmountedRef.current = false
     return () => {
@@ -817,6 +862,19 @@ export function useVoiceIO({
     }
   }, [commitCapturedCommand])
 
+  const rearmMic = useCallback(() => {
+    unlockedRef.current = true
+    setNeedsGestureUnlock(false)
+    fatalErrorRef.current = false
+    rapidEndCountRef.current = 0
+    setMicError(null)
+    clearRestartTimeout()
+    resetCaptureBuffers()
+    handsFreeRef.current = true
+    setHandsFreeEnabled(true)
+    startRecognitionSession('standby')
+  }, [clearRestartTimeout, resetCaptureBuffers, startRecognitionSession])
+
   const toggleListening = useCallback(() => {
     unlockedRef.current = true
     setNeedsGestureUnlock(false)
@@ -887,6 +945,7 @@ export function useVoiceIO({
     stopListening,
     cancelListening,
     submitNow,
+    rearmMic,
     toggleListening,
     toggleHandsFree,
     speak,
