@@ -8,9 +8,10 @@
 | Resource | Link |
 | :--- | :--- |
 | **Public GitHub Repo** | https://github.com/saivijayvardhan1234/ustaad-voice |
-| **Live Deployed App** | `[Add Vercel URL here]` |
-| **Public YouTube Demo Walkthrough** | `[Add Public YouTube URL here]` |
-| **Idea Deck** | `[Add Deck Link here]` |
+| **Live Deployed App** | https://ustaad-voice.vercel.app |
+| **Live Customer WhatsApp Feed** | https://ustaad-voice.vercel.app/?customer=live |
+| **Public YouTube Demo Walkthrough (2:49)** | https://youtu.be/drCiwamqU58 |
+| **Pitch Deck** | Submitted as PDF on the Scaler × Wispr Flow Round 2 Portal |
 
 ---
 
@@ -18,7 +19,7 @@
 
 Across India, neighborhood and roadside two-wheeler & auto garages run on torn paper slips, chalkboards, and slow manual WhatsApp typing:
 - Mechanics cannot type on a phone screen mid-repair with engine oil and grease on their hands.
-- Workshop speech is naturally **code-mixed across Hinglish, Hindi (Devanagari), Telugu/Tenglish, Kannada, Tamil, Marathi, and Indian English**—mixing RTO plates (`"TS 09 44 21"`), bike names (`"Activa"`, `"Pulsar"`, `"Splendor"`), phonetic ASR variants (`"cluch"`, `"brack"`, `"ingine tel"`), and spoken INR corrections (`"350 nahi 450 labour karo"`).
+- Workshop speech is naturally **code-mixed across Hinglish, Indian English, Hindi (Devanagari), Telugu/Tenglish, and regional Romanized workshop tokens (Kannada, Tamil, Marathi)**—mixing RTO plates (`"TS 09 44 21"`), bike names (`"Activa"`, `"Pulsar"`, `"Splendor"`), phonetic ASR variants (`"cluch"`, `"brack"`, `"ingine tel"`), and spoken INR corrections (`"350 nahi 450 labour karo"`).
 - Mid-repair add-ons stall waiting for customer approval, out-of-stock spare parts are forgotten until evening, and UPI QR billing or paper receipts require separate apps.
 
 **UstaadVoice** turns spoken Pan-India workshop commands directly into itemized ₹ job cards, live customer WhatsApp/UPI screens, stock updates, Parts Runner orders, and printable receipts—hands-free from the workshop floor.
@@ -63,7 +64,7 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000) in Chrome or Edge.
 
-### Option C: Automated 65-Case Pan-India Voice Stress Suite
+### Option C: Automated 69-Case Pan-India Voice Stress Suite
 
 Zero external test runner required (compiles `src/lib/partsCatalog.ts` and `src/lib/voiceParser.ts` in-memory via the local `typescript` compiler):
 
@@ -71,7 +72,7 @@ Zero external test runner required (compiles `src/lib/partsCatalog.ts` and `src/
 node scripts/test-voice-suite.mjs
 ```
 
-Expected output: `65/65 passed, 0 failed` (~140–230ms total across Hinglish, Hindi Devanagari, Telugu/Tenglish, Kannada, Tamil, Marathi, Stock CRUD, Admin UPI, Multi-Intent Chaining, and Chrome ASR regression cases).
+Expected output: `69/69 passed, 0 failed` (~150–300ms suite runtime across Hinglish, Hindi Devanagari, Telugu/Tenglish, Romanized Kannada/Tamil/Marathi workshop phrases, Stock CRUD, Admin UPI, Multi-Intent Chaining, and Chrome ASR regression cases).
 
 Optional typecheck & lint verification:
 
@@ -105,9 +106,10 @@ Judges can test the real-time mechanic-to-customer loop side by side in under 60
   - **Continuous `"Ustaad"` Wake Word (`"Ustaad"` / `"ఉస్తాద్"` / `"उस्ताद"`):** Standby listening with chime, live multi-line transcript tray, trailing submit words (`"done"`, `"bas"`, `"ho gaya"`), and 3.0s silence auto-submit.
   - **Direct Mode (`"direct mode on karo"`):** Zero wake-word instant voice command capture.
   - **Wispr Flow Rapid-Burst Auto-Execute:** Detects rapid multi-character desktop dictation bursts (`deltaLen >= 6`) into the dock input and auto-executes after 1.5s (`Esc` cancels).
-- **Deterministic Sub-10ms Pan-India NLP + Optional Hybrid Cloud Rescue (`src/lib/voiceParser.ts`, `src/lib/partsCatalog.ts`, `src/app/api/parse/route.ts`):**
-  - Parses **Hinglish, Hindi (Devanagari), Telugu/Tenglish, Kannada, Tamil, Marathi, and English** locally in <10ms with zero API keys.
-  - Includes Damerau-Levenshtein + phonetic ASR typo tolerance (`cluch`, `brack`, `sprak`, `ingine`), 43-item parts/labour catalog merged dynamically with live shelf stock, phone-vs-price vs 4-digit plate disambiguation, compound multi-intent chaining, and universal targeting by plate, customer name, or bike model.
+- **Deterministic Sub-10ms Local NLP + Optional Hybrid Cloud Rescue (`src/lib/voiceParser.ts`, `src/lib/partsCatalog.ts`, `src/app/api/parse/route.ts`):**
+  - Supports **22 parser intents**, **43 catalog entries** (34 parts + 9 labour items) merged dynamically with live shelf stock, and **14 two-wheeler/auto vehicle models** locally with zero API keys.
+  - **Language & Script Scope:** Web Speech API ASR/TTS exposes **4 locales** (`Auto / en-IN`, `Hindi / hi-IN`, `Telugu / te-IN`, `English / en-IN`), with **Devanagari and Telugu Unicode scripts** supported in wake words, submit triggers, and aliases, alongside **Romanized Hinglish, Indian English, Tenglish, and regional Romanized workshop action/payment vocabulary** (Kannada, Tamil, Marathi tokens).
+  - Includes Damerau-Levenshtein + phonetic ASR typo tolerance (`cluch`, `brack`, `sprak`, `ingine`), phone-vs-price vs 4-digit plate disambiguation, compound multi-intent chaining, and universal targeting by plate, customer name, or bike model.
   - Optional `/api/parse` Gemini 2.0 Flash rescue fires only when `GEMINI_API_KEY` is configured and local parsing returns a single `UNCERTAIN_INPUT`.
 - **Safety & Error Recovery:**
   - **Voice Confirmation Bar:** Guarded confirmation (`"Haan"` / `"Yes"` / `"Cancel"`) before high-stakes actions (`MARK_PAID`, `APPROVE_ESTIMATE`, `REMOVE_ITEM`, `RESET_DEMO`).
@@ -127,13 +129,14 @@ Judges can test the real-time mechanic-to-customer loop side by side in under 60
   [ Mic / Wake "Ustaad" / Direct Mode / Wispr Flow Burst / Voice Guide ]
                                     |
                                     v
-              useVoiceIO (en-IN / hi-IN / te-IN / auto)
+              useVoiceIO (Auto en-IN / hi-IN / te-IN / en-IN)
                                     |
                                     v
    +---------------------------------------------------------------+
-   | Zero-Key Pan-India Local Parser (src/lib/voiceParser.ts)      |
-   |  - Hinglish / Hindi / Telugu / Kannada / Tamil / Marathi      |
-   |  - Catalog + Live Stock fuzzy matching (partsCatalog.ts)      |
+   | Zero-Key Local Parser (src/lib/voiceParser.ts — 22 Intents)   |
+   |  - Hinglish / English / Hindi (Devanagari) / Telugu (Tenglish)|
+   |  - Romanized Kannada / Tamil / Marathi workshop tokens        |
+   |  - 43 catalog items (34 parts, 9 labour) · 14 vehicle models  |
    |  - Multi-intent splitting & performance.now() latency timing  |
    +---------------------------------------------------------------+
             |                                       |
@@ -155,7 +158,7 @@ Judges can test the real-time mechanic-to-customer loop side by side in under 60
 ### Honest Prototype Scope & Production Roadmap
 
 - **Current Prototype Scope:**
-  - Speech capture uses browser **Web Speech API** (`SpeechRecognition` / `webkitSpeechRecognition` in Chromium browsers) alongside desktop **Wispr Flow** burst dictation into the command bar.
+  - Speech capture uses browser **Web Speech API** (`SpeechRecognition` / `webkitSpeechRecognition` in Chromium browsers) across **4 ASR/TTS locales** (`Auto / en-IN`, `Hindi / hi-IN`, `Telugu / te-IN`, `English / en-IN`), alongside desktop **Wispr Flow** burst dictation into the command bar.
   - Persistence and live 2-screen sync run client-side via browser **`localStorage` (`:v2`)**, **`BroadcastChannel`**, and **`storage`** events (same browser profile/origin).
   - Customer messaging generates real prefilled **`https://wa.me/91...`** deep links plus an optional non-blocking HTTPS webhook POST configured in Admin Settings.
 - **Production Roadmap:**
